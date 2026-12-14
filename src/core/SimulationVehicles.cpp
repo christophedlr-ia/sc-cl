@@ -393,8 +393,9 @@ void Simulation::updateBoarding(int index, float dt)
         board(index, vi);
         return;
     }
-    moveTo(w, node->cell, dt);
-    if (!wingsActive(w) && w.path.empty() && util::cellOf(w.pos) != node->cell)
+    // On vise la case ET son niveau (plateforme haute plutôt que le sol en dessous).
+    moveTo(w, node->cell, dt, node->level);
+    if (!wingsActive(w) && w.path.empty() && (util::cellOf(w.pos) != node->cell || w.node.level != node->level))
     {
         say(index, VoiceEvent::VehicleUnreachable, true, {}, v.spec().name);
         w.order = {};

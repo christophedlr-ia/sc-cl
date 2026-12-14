@@ -611,3 +611,46 @@ TEST_CASE("Un débarquement voulu n'est pas annulé par l'initiative autonome")
     REQUIRE(sim.disembark(Ulrich));
     CHECK(w.runUntil([&] { return sim.warriors()[Ulrich].vehicle == Bike; }, Simulation::BoardCooldown + 3.f));
 }
+
+// --- Non-régression (2e revue Codex de la PR #4) ---
+
+TEST_CASE("Embarquement vers une plateforme haute reliée par une rampe : le niveau visé est conservé")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    Terrain t(Sector::W, Sector::H);
+    // Sol bas (z = 1) sur toute la bande ; au-dessus, une plateforme à z = 7 (x 14..18)
+    // accessible par une rampe (x 9..13) qui monte de 1 en 1.
+    for (int x = 5; x <= 20; ++x)
+        t.addSpan({x, 25}, {0.f, 1.f, true});
+    for (int x = 9; x <= 13; ++x) // rampe : surfaces 2, 3, 4, 5, 6
+        t.addSpan({x, 24}, {float(x - 9) + 1.f, float(x - 9) + 2.f, true});
+    for (int x = 14; x <= 18; ++x)
+        for (int y = 24; y <= 26; ++y)
+            t.addSpan({x, y}, {6.f, 7.f, true});
+    lab(w, std::move(t), Odd, {6, 25});
+    sim.debugPlaceVehicle(Board, Lab, {16, 25}, 9.5f); // trop haut depuis le sol bas (8,5 > 5)
+    REQUIRE(sim.order(Odd, boardOrder(Board)) != OrderResult::Refused);
+    CHECK(w.runUntil([&] { return sim.warriors()[Odd].vehicle == Board; }, 15.f));
+}
+
+TEST_CASE("Le Bouclier d'Odd passager protège tout l'Overwing")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    lab(w, islands(), Yumi, {10, 25});
+    sim.debugPlace(Odd, Lab, {10, 25});
+    sim.debugPlaceVehicle(Wing, Lab, {10, 25});
+    sim.debugBoard(Yumi, Wing);
+    sim.debugBoard(Odd, Wing);
+    REQUIRE(sim.useAbility(Odd));
+    sim.debugSpawn(MonsterType::Megatank, Lab, {13, 25});
+    const float maxHp = sim.vehicle(Wing).spec().maxHp;
+    // Tant que le bouclier tient, l'appareil (ciblé via Yumi, la pilote, premier indice à distance égale)
+    // n'encaisse rien. Sans le correctif, le premier tir du Mégatank lui retirait 40 PS.
+    while (sim.warriors()[Odd].abilityTime > 0.05f)
+    {
+        w.run(1.f / 30.f, 1.f / 30.f);
+        REQUIRE(sim.vehicle(Wing).hp == maxHp);
+    }
+}

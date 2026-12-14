@@ -927,6 +927,9 @@ void App::execute(const std::string& line)
     }
     else if ((cmd == "devirtualiser" || cmd == "devirt") && args.size() > 1 && m_sim.findVehicle(args[1]) >= 0)
         m_sim.devirtualizeVehicle(m_sim.findVehicle(args[1]));
+    else if ((cmd == "devirtualiser" || cmd == "devirt") && args.size() == 1 && m_vehicleSel >= 0 &&
+             m_selection.empty())
+        m_sim.devirtualizeVehicle(m_vehicleSel); // véhicule sélectionné (aide contextuelle)
     else if (cmd == "devirtualiser" || cmd == "devirt" || cmd == "materialiser" || cmd == "materialisation")
     {
         const auto list = parseWarriors(args, 1, nullptr);

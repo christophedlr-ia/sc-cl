@@ -333,10 +333,11 @@ private:
     void hitWarrior(int index, float dmg);
     void hitMonster(Monster& m, float dmg, int by);
     bool fireAt(int index, Monster& m);
-    void moveTo(Warrior& w, Vec2i target, float dt);
+    // targetLevel : niveau de la case visée (-1 : le plus proche de l'altitude actuelle).
+    void moveTo(Warrior& w, Vec2i target, float dt, int targetLevel = -1);
     // Déplacement d'un Warrior ou d'un Monster (mêmes champs) vers une case.
     template <class Body>
-    void moveAlong(Body& b, const Sector& s, Vec2i target, float speed, float dt, bool flying);
+    void moveAlong(Body& b, const Sector& s, Vec2i target, float speed, float dt, bool flying, int targetLevel = -1);
     // Recale l'altitude d'un corps sur le modèle 3D (sol suivi, ou hauteur de vol).
     template <class Body>
     void settle(Body& b, bool flying) const;

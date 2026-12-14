@@ -899,7 +899,7 @@ float Simulation::speedOf(const Warrior& w) const
 }
 
 template <class Body>
-void Simulation::moveAlong(Body& b, const Sector& s, Vec2i target, float speed, float dt, bool flying)
+void Simulation::moveAlong(Body& b, const Sector& s, Vec2i target, float speed, float dt, bool flying, int targetLevel)
 {
     const Vec2f before = b.pos;
     float step = speed * dt;
@@ -922,18 +922,22 @@ void Simulation::moveAlong(Body& b, const Sector& s, Vec2i target, float speed, 
     else
     {
         const Vec2i here = util::cellOf(b.pos);
-        if (b.pathFlying || b.pathGoal != target || (b.path.empty() && here != target))
+        // Un niveau imposé qui n'est pas celui de l'itinéraire en cours oblige à le recalculer.
+        const bool levelChanged =
+            targetLevel >= 0 && (b.path.empty() ? b.node.cell == target && b.node.level != targetLevel
+                                                : b.path.back().level != targetLevel);
+        if (b.pathFlying || b.pathGoal != target || (b.path.empty() && here != target) || levelChanged)
         {
             b.pathFlying = false;
             b.pathGoal = target;
             b.path.clear();
-            if (here != target)
+            if (here != target || levelChanged)
             {
                 // Navigation 3D : départ et arrivée sur le niveau le plus proche de l'altitude actuelle.
                 const Terrain& t = s.terrain();
                 const Vec2i from = s.walkable(here) ? here : s.nearestWalkable(here);
                 const NavNode start = b.node.cell == from ? b.node : NavNode{from, t.levelNear(from, b.alt)};
-                b.path = t.path(start, {target, t.levelNear(target, b.alt)});
+                b.path = t.path(start, {target, targetLevel >= 0 ? targetLevel : t.levelNear(target, b.alt)});
             }
         }
         while (step > 0.f && !b.path.empty())
@@ -990,7 +994,7 @@ void Simulation::settle(Body& b, bool flying) const
     }
 }
 
-void Simulation::moveTo(Warrior& w, Vec2i target, float dt)
+void Simulation::moveTo(Warrior& w, Vec2i target, float dt, int targetLevel)
 {
     if (w.vehicle >= 0)
     {
@@ -1003,7 +1007,7 @@ void Simulation::moveTo(Warrior& w, Vec2i target, float dt)
     const bool flying = w.ability == Ability::Ailes && w.abilityTime > 0.f;
     if (!flying && !s.walkable(target))
         target = s.nearestWalkable(target);
-    moveAlong(w, s, target, speedOf(w), dt, flying);
+    moveAlong(w, s, target, speedOf(w), dt, flying, flying ? -1 : targetLevel);
 }
 
 bool Simulation::fireAt(int index, Monster& m)
@@ -1368,8 +1372,13 @@ void Simulation::updateMonster(Monster& m, float dt)
             m_beams.push_back({m.sector, m.pos, tp, {255, 60, 60}, 0.3f, 0.3f});
             if (m_rng.chance(0.55f))
             {
-                const bool shielded = target >= 0 && m_warriors[target].ability == Ability::Bouclier &&
-                                      m_warriors[target].abilityTime > 0.f;
+                // Un Bouclier actif protège sa cible et, à bord, tout l'appareil (mêmes occupants, même position).
+                auto shieldOn = [this](int i)
+                { return m_warriors[i].ability == Ability::Bouclier && m_warriors[i].abilityTime > 0.f; };
+                bool shielded = target >= 0 && shieldOn(target);
+                if (vehicleTarget >= 0)
+                    for (int r : m_vehicles[vehicleTarget].riders)
+                        shielded = shielded || shieldOn(r);
                 if (vehicleTarget >= 0 && !shielded)
                     hitVehicle(vehicleTarget, spec.damage); // le véhicule encaisse pour son équipage
                 else
@@ -1592,5 +1601,5 @@ void Simulation::updateXana(float dt)
 }
 
 // Instanciations utilisées par SimulationVehicles.cpp (véhicules : mêmes champs que Warrior/Monster).
-template void Simulation::moveAlong<Vehicle>(Vehicle&, const Sector&, Vec2i, float, float, bool);
+template void Simulation::moveAlong<Vehicle>(Vehicle&, const Sector&, Vec2i, float, float, bool, int);
 template void Simulation::settle<Vehicle>(Vehicle&, bool) const;
