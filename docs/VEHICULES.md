@@ -59,6 +59,9 @@ dessine dans `App::drawVehicle`.
     diagonale) et s'arrête au besoin le temps de prendre de la hauteur.
   - **Invariant**, vérifié à chaque image par les tests : `alt ≥ columnTop + FlightGap` et
     `alt ≤ plafond`. Un véhicule volant ne traverse donc jamais un obstacle solide.
+  - **À l'arrêt** (arrivé, ou sans pilote), il rejoint sa hauteur de croisière au-dessus de
+    la case. Il redescend donc après avoir franchi un obstacle haut, ce qui permet ensuite
+    de débarquer.
   - Un pilote d'appareil volant peut viser une case au-dessus du vide si elle est
     survolable et atteignable.
   - Limite actuelle : un volant passe au-dessus d'une colonne, jamais sous un pont.
@@ -74,6 +77,8 @@ dessine dans `App::drawVehicle`.
   du véhicule.
   - Conditions sur cette case : à `BoardRange` (1,5) horizontalement, et le véhicule au
     plus `BoardReach` (5) au-dessus. Aelita, ailes déployées, vole jusqu'à l'appareil.
+  - Choix de la case : celle où se tient déjà le guerrier si elle convient, sinon la plus
+    proche du véhicule **qu'il peut atteindre à pied**.
   - Refusé avec une réplique : véhicule absent ou en cours de virtualisation, autre
     territoire, plus de place, hors d'atteinte (au-dessus du vide ou trop haut), guerrier
     déjà à bord.
@@ -155,6 +160,8 @@ dessine dans `App::drawVehicle`.
 
 - Arrivée de son véhicule : réaction du guerrier auprès duquel il apparaît.
 - Sans ordre et au calme, un combattant reprend son propre véhicule libre à moins de 12 cases.
+  Exception : pendant `BoardCooldown` (20 s) après un débarquement voulu, il ne remonte
+  pas de lui-même. Un ordre explicite reste possible.
 - Quand la tour activée est à plus de 15 cases, Aelita monte en passagère dans un
   appareil piloté proche. Le pilote l'emmène alors à la tour, où elle débarque et entre.
 - **Demande de véhicule** : sur un ordre de déplacement de plus de `LongTrip` (30 cases), ou

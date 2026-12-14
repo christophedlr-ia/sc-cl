@@ -556,3 +556,58 @@ TEST_CASE("Un véhicule abandonné peut être pris pour cible")
     REQUIRE(w.runUntil([&] { return sim.vehicle(Bike).hp < sim.vehicle(Bike).spec().maxHp; }, 30.f));
     CHECK(sim.monsters().front().targetVehicle == Bike);
 }
+
+// --- Non-régression (revue Codex de la PR #4) ---
+
+TEST_CASE("Après un obstacle haut, l'appareil arrivé redescend à sa croisière et l'on peut débarquer")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    Terrain t(Sector::W, Sector::H);
+    for (int x = 5; x <= 20; ++x)
+        if (x != 12)
+            t.addSpan({x, 25}, {0.f, 1.f, true});
+    t.addObstacle({{12, 25}, -2.f, 18.f, 1.f});
+    lab(w, std::move(t), Odd, {8, 25});
+    sim.debugPlaceVehicle(Board, Lab, {8, 25});
+    sim.debugBoard(Odd, Board);
+    REQUIRE(sim.order(Odd, move({14, 25})) != OrderResult::Refused);
+    REQUIRE(w.runUntil([&] { return util::cellOf(sim.vehicle(Board).pos) == Vec2i{14, 25}; }, 15.f));
+    w.run(8.f);
+    CHECK(sim.vehicle(Board).alt == doctest::Approx(1.f + sim.vehicle(Board).spec().cruiseHeight));
+    CHECK(sim.disembark(Odd));
+}
+
+TEST_CASE("Embarquement depuis une case voisine déjà à portée, même si le dessous est inaccessible")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    Terrain t(Sector::W, Sector::H);
+    for (int x = 5; x <= 20; ++x)
+        if (x == 12)
+            t.addSpan({x, 25}, {3.f, 5.f, true}); // plateforme isolée, trop haute pour y grimper
+        else
+            t.addSpan({x, 25}, {0.f, 1.f, true});
+    lab(w, std::move(t), Odd, {11, 25});
+    sim.debugPlaceVehicle(Board, Lab, {12, 25}, 6.f);
+    REQUIRE(sim.order(Odd, boardOrder(Board)) != OrderResult::Refused);
+    CHECK(w.runUntil([&] { return sim.warriors()[Odd].vehicle == Board; }, 2.f));
+}
+
+TEST_CASE("Un débarquement voulu n'est pas annulé par l'initiative autonome")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    const Vec2i a = sim.sector(1).arrival();
+    sim.debugPlace(Ulrich, 1, a);
+    sim.debugPlaceVehicle(Bike, 1, a);
+    sim.debugBoard(Ulrich, Bike);
+    REQUIRE(sim.disembark(Ulrich));
+    w.run(3.f);
+    CHECK(sim.warriors()[Ulrich].vehicle == -1);
+    // Un ordre explicite reste possible ; et l'initiative revient après le délai.
+    REQUIRE(sim.order(Ulrich, boardOrder(Bike)) != OrderResult::Refused);
+    CHECK(w.runUntil([&] { return sim.warriors()[Ulrich].vehicle == Bike; }, 3.f));
+    REQUIRE(sim.disembark(Ulrich));
+    CHECK(w.runUntil([&] { return sim.warriors()[Ulrich].vehicle == Bike; }, Simulation::BoardCooldown + 3.f));
+}

@@ -60,6 +60,7 @@ struct Vehicle
     float hp = 0.f;
     float hitFlash = 0.f;
     bool damagedWarned = false;
+    bool flewThisStep = false; // flyAlong a déjà ajusté l'altitude pendant ce pas
     int caller = -1;         // Lyokoguerrier auprès duquel il a été virtualisé (réaction à l'arrivée)
     std::vector<int> riders; // index des Lyokoguerriers à bord ; riders[0] = pilote
 

@@ -111,7 +111,8 @@ struct Warrior
     bool falling = false;
     float fallSpeed = 0.f;
     float fallFrom = 0.f;
-    float askCd = 0.f; // délai avant de pouvoir redemander un véhicule
+    float askCd = 0.f;   // délai avant de pouvoir redemander un véhicule
+    float boardCd = 0.f; // après un débarquement voulu : pas de réembarquement spontané
 
     // Bulle de dialogue affichée sur la carte.
     std::string bubble;
@@ -233,6 +234,7 @@ public:
     static constexpr float FallDamage = 8.f;      // PV perdus par case au-delà de SafeFall
     static constexpr float VehicleLowHp = 0.35f;  // seuil d'alerte (fraction des PS)
     static constexpr float LongTrip = 30.f;       // distance à partir de laquelle on réclame un véhicule
+    static constexpr float BoardCooldown = 20.f;  // délai sans réembarquement autonome après « debarque »
 
     explicit Simulation(std::uint32_t worldSeed);
 

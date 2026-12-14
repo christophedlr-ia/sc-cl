@@ -405,16 +405,7 @@ OrderResult Simulation::order(int index, const Order& o)
                 say(index, VoiceEvent::VehicleFull, true);
                 return OrderResult::Refused;
             }
-            const auto node = boardingNode(index, o.vehicle);
-            bool reachable = node.has_value();
-            if (reachable && node->level != Terrain::FlightLevel && node->cell != util::cellOf(w.pos))
-            {
-                const Terrain& t = s.terrain();
-                const Vec2i here = util::cellOf(w.pos);
-                const NavNode from = w.node.cell == here ? w.node : NavNode{here, t.levelNear(here, w.alt)};
-                reachable = !t.path(from, *node).empty();
-            }
-            if (!reachable)
+            if (!boardingNode(index, o.vehicle))
             {
                 say(index, VoiceEvent::VehicleUnreachable, true, {}, vname);
                 log(LogKind::Warn, w.name + " ne peut pas atteindre le " + vname + ".");
@@ -801,6 +792,7 @@ void Simulation::update(float dt)
         w.bubbleTime = std::max(0.f, w.bubbleTime - dt);
         w.abilityCd = std::max(0.f, w.abilityCd - dt);
         w.askCd = std::max(0.f, w.askCd - dt);
+        w.boardCd = std::max(0.f, w.boardCd - dt);
         updateWarriorPipeline(w, dt);
     }
     for (std::size_t i = 0; i < m_warriors.size(); ++i)

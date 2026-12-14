@@ -233,27 +233,33 @@ std::optional<NavNode> Simulation::boardingNode(int warrior, int vi) const
     const Vec2i vc = util::cellOf(v.pos);
     if (wingsActive(w))
         return NavNode{vc, Terrain::FlightLevel}; // elle vole jusqu'au véhicule
-    // Une case au sol, au contact du véhicule, d'où l'on peut sauter à bord.
-    std::optional<NavNode> best;
-    float bestD = 1e9f;
+    auto fits = [&](NavNode n)
+    {
+        const auto g = t.surface(n);
+        return g && util::dist(util::center(n.cell), v.pos) <= BoardRange && v.alt - *g <= BoardReach &&
+               *g - v.alt <= 1.f;
+    };
+    // Déjà au contact : il saute à bord d'où il est.
+    const Vec2i here = util::cellOf(w.pos);
+    const NavNode from = w.node.cell == here && t.surface(w.node) ? w.node : NavNode{here, t.levelNear(here, w.alt)};
+    if (fits(from))
+        return from;
+    // Sinon, la case au sol la plus proche du véhicule QU'IL PEUT ATTEINDRE à pied.
+    std::vector<std::pair<float, NavNode>> candidates;
     for (int dy = -1; dy <= 1; ++dy)
         for (int dx = -1; dx <= 1; ++dx)
         {
             const Vec2i c{vc.x + dx, vc.y + dy};
-            const float d = util::dist(util::center(c), v.pos);
-            if (d > BoardRange)
-                continue;
             for (int l = 0; l < t.levels(c); ++l)
-            {
-                const float g = *t.surface({c, l});
-                if (v.alt - g <= BoardReach && g - v.alt <= 1.f && d < bestD)
-                {
-                    best = NavNode{c, l};
-                    bestD = d;
-                }
-            }
+                if (fits({c, l}))
+                    candidates.push_back({util::dist(util::center(c), v.pos), NavNode{c, l}});
         }
-    return best;
+    std::stable_sort(candidates.begin(), candidates.end(),
+                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [d, n] : candidates)
+        if (n == from || !t.path(from, n).empty())
+            return n;
+    return std::nullopt;
 }
 
 void Simulation::board(int warrior, int vi)
@@ -354,6 +360,7 @@ bool Simulation::disembark(int warrior)
     }
     releaseSeat(warrior);
     dropRider(warrior, vi, true);
+    w.boardCd = BoardCooldown; // il ne remonte pas de lui-même juste après
     log(LogKind::Info, w.name + " descend du " + v.spec().name + ".");
     say(warrior, VoiceEvent::VehicleLeave, true, {}, v.spec().name);
     return true;
@@ -381,7 +388,7 @@ void Simulation::updateBoarding(int index, float dt)
     // À portée : il saute à bord.
     const bool inReach = util::dist(w.pos, v.pos) <= BoardRange && v.alt - w.alt <= BoardReach + 1e-3f &&
                          w.alt - v.alt <= 1.f + 1e-3f;
-    if (inReach && (wingsActive(w) || util::cellOf(w.pos) == node->cell || util::dist(w.pos, v.pos) <= 1.f))
+    if (inReach && (wingsActive(w) || util::cellOf(w.pos) == node->cell))
     {
         board(index, vi);
         return;
@@ -457,6 +464,7 @@ void Simulation::flyAlong(Vehicle& v, Vec2i target, float speed, float dt)
     const float climb = spec.climbRate * dt;
     v.alt += std::clamp(want - v.alt, -climb, climb);
     v.alt = std::max(v.alt, t.columnTop(here) + Terrain::FlightGap);
+    v.flewThisStep = true;
 
     const Vec2f before = v.pos;
     float step = speed * dt;
@@ -518,11 +526,16 @@ void Simulation::updateVehicle(int vi, float dt)
     const Terrain& t = m_sectors[v.sector]->terrain();
     if (!spec.flying)
         settle(v, false);
-    else if (v.pilot() < 0)
+    else if (!v.flewThisStep)
     {
-        // Sans pilote : stabilisateur, il reste en vol stationnaire au-dessus du relief.
-        v.alt = std::max(v.alt, t.columnTop(util::cellOf(v.pos)) + Terrain::FlightGap);
+        // En vol stationnaire (arrivé, ou sans pilote) : il rejoint sa hauteur de croisière
+        // au-dessus de la case, sans jamais descendre sous la marge de sécurité.
+        const Vec2i here = util::cellOf(v.pos);
+        const float climb = spec.climbRate * dt;
+        v.alt += std::clamp(cruiseAltitude(v, here) - v.alt, -climb, climb);
+        v.alt = std::max(v.alt, t.columnTop(here) + Terrain::FlightGap);
     }
+    v.flewThisStep = false;
     syncRiders(vi);
 }
 
@@ -685,6 +698,7 @@ void Simulation::vehicleInitiative(int index)
     Warrior& w = m_warriors[index];
     if (w.vehicle >= 0 || w.order.type != OrderType::Auto || w.falling || w.inTower)
         return;
+    const bool mayBoard = w.boardCd <= 0.f;
     const Sector& s = *m_sectors[w.sector];
     const bool attackHere = m_attack.active && m_attack.located && m_attack.sector == w.sector;
     const Monster* close = monster(nearestMonster(index));
@@ -700,7 +714,7 @@ void Simulation::vehicleInitiative(int index)
         // Aelita monte en passagère quand la tour activée est loin et qu'un pilote est là.
         const bool ride = w.isAelita && attackHere && v.pilot() >= 0 && d <= 10.f &&
                           util::dist(util::center(s.towers()[m_attack.tower].cell), w.pos) > 15.f;
-        if ((mine || ride) && boardingNode(index, vi))
+        if (mayBoard && (mine || ride) && boardingNode(index, vi))
         {
             w.order = {};
             w.order.type = OrderType::Board;
