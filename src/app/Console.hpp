@@ -7,6 +7,7 @@
 #include <SFML/System/String.hpp>
 
 #include <deque>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,10 +19,12 @@ public:
     {
         LogKind kind;
         sf::String text;
-        float stamp; // temps de simulation, pour l'effet d'apparition
+        float stamp; // temps réel, pour l'effet d'apparition
+        std::optional<sf::Color> color; // couleur imposée (répliques des personnages)
     };
 
     void print(LogKind kind, const std::string& utf8, float now);
+    void print(sf::Color color, const std::string& utf8, float now);
     void clear() { m_lines.clear(); m_scroll = 0; }
 
     // Gestion clavier ; renvoie la commande validée (vide sinon).

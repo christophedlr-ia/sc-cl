@@ -7,19 +7,23 @@ Simulation (fan-made, non officielle) du pupitre de contrôle du SuperCalculateu
 - Quatre territoires générés procéduralement (Forêt, Montagne, Désert, Banquise) avec leurs tours.
 - Virtualisation / dévirtualisation des Lyokoguerriers via trois scanners (transfert → scanner → virtualisation).
 - Attaques régulières de XANA sur un territoire aléatoire, avec conséquences dans le monde réel.
-- Superscan pour localiser la tour activée.
-- Monstres de XANA simulés (patrouille, poursuite, tirs) et combats automatiques.
-- Aelita rejoint la tour et la désactive avec le **code Lyoko** ; retour vers le passé ensuite.
+- Superscan pour localiser la tour activée ; code Lyoko d'Aelita ; retour vers le passé.
+- **Jouez Jérémie** : sélection des Lyokoguerriers, ordres de déplacement (coordonnées, tour), d'attaque,
+  d'escorte, de défense et de repli, capacités spéciales, comportement autonome sans ordre.
+- Les personnages réagissent : accusés de réception, refus (« sauter dans la mer numérique ? »),
+  et mises en garde de Yumi ou Ulrich quand un ordre envoie quelqu'un au casse-pipe.
+- Itinéraires, destinations et cibles affichés sur la carte ; bulles de dialogue.
 
 ## Compilation
 ```sh
 cmake -S . -B build
 cmake --build build -j4
-./build/sc-cl
+./build/sc-cl          # le jeu
+./build/sc_tests       # tests unitaires (sans SFML)
 ```
-SFML 3.1 est téléchargée automatiquement (FetchContent). Il faut les en-têtes X11/OpenGL/udev habituels.
+SFML 3.1 et doctest sont téléchargés automatiquement (FetchContent). Il faut les en-têtes X11/OpenGL/udev habituels.
 
-## Commandes principales
+## Commandes du pupitre
 | Commande | Effet |
 |---|---|
 | `superscan` | recherche la tour activée |
@@ -30,3 +34,18 @@ SFML 3.1 est téléchargée automatiquement (FetchContent). Il faut les en-tête
 | `rvlp` | retour vers le passé |
 | `secteur <territoire>` / F1–F4 / clic | change la carte affichée |
 | `statut`, `tours`, `monstres`, `pause`, `vitesse <1-4>`, `aide` | divers |
+
+## Ordres tactiques (`aide ordres`)
+| Ordre | Effet |
+|---|---|
+| `ulrich yumi` / `tous` | sélectionne |
+| `<noms> va <x> <y>` / `va tour <n>` | déplacement |
+| `<noms> attaque [#id\|type]` | attaque (le plus proche par défaut) |
+| `<noms> escorte <nom>` | suit et protège |
+| `<noms> defends [tour <n>\|<x> <y>]` | tient une position |
+| `<noms> repli` | retour au point d'arrivée sans combattre |
+| `<noms> pouvoir` | capacité spéciale |
+| `<noms> auto` | comportement autonome |
+
+Souris : clic gauche pour sélectionner (Maj : ajouter), clic droit pour un ordre contextuel (monstre → attaque,
+tour → y aller, coéquipier → escorte, sol → déplacement ; Maj+clic droit → défendre). Ctrl+1..4, Ctrl+A, F5, Échap.

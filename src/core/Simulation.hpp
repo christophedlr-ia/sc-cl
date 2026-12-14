@@ -1,0 +1,313 @@
+#pragma once
+
+#include "Sector.hpp"
+#include "Voice.hpp"
+
+#include <array>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+// Cœur du jeu : Lyoko, l'équipe, les monstres et XANA. Aucune dépendance à SFML :
+// tout est testable unitairement (voir tests/).
+
+enum class LogKind
+{
+    Info,
+    Ok,
+    Warn,
+    Alert,
+    User,
+    Xana,
+    Dim
+};
+
+enum class WState
+{
+    Terre,
+    Attente,          // en file d'attente pour un scanner libre
+    Transfert,
+    Scanner,          // dans le scanner, prêt pour la virtualisation
+    Virtualisation,
+    Lyoko,
+    Devirtualisation
+};
+const char* wstateName(WState s);
+
+enum class OrderType
+{
+    Auto,    // comportement autonome
+    Move,    // aller à une case
+    Tower,   // aller à une tour (Aelita y entre si elle est activée)
+    Attack,  // attaquer un monstre précis
+    Escort,  // suivre et protéger un équipier
+    Defend,  // tenir une position et la défendre
+    Retreat  // repli vers le point d'arrivée, sans engager
+};
+const char* orderName(OrderType t);
+
+struct Order
+{
+    OrderType type = OrderType::Auto;
+    Vec2i cell{-1, -1}; // Move / Defend
+    int tower = -1;     // Tower / Defend (tour)
+    int monster = -1;   // Attack : identifiant du monstre
+    int ally = -1;      // Escort : index du coéquipier
+};
+
+enum class Ability
+{
+    Supersprint, // Ulrich : vitesse et dégâts accrus
+    Telekinesie, // Yumi : repousse et étourdit les monstres proches
+    Bouclier,    // Odd : invulnérable quelques secondes
+    Ailes        // Aelita : vole au-dessus de la mer numérique
+};
+const char* abilityName(Ability a);
+
+struct Warrior
+{
+    Hero hero{};
+    std::string name;
+    std::string key; // nom normalisé pour les commandes
+    Rgb color;
+    bool isAelita = false;
+    float damage = 10.f, range = 2.f, cooldown = 1.f, speed = 4.f;
+    Ability ability{};
+    float abilityCooldownMax = 15.f, abilityDuration = 0.f;
+
+    WState state = WState::Terre;
+    float timer = 0.f;      // progression de l'étape en cours (s)
+    int scanner = -1;       // scanner occupé (0..2)
+    bool autoVirt = false;  // enchaîner automatiquement sur la virtualisation
+    int targetSector = 0;
+    int sector = -1;
+    Vec2f pos{};            // en cases (centre = x + 0.5)
+    std::vector<Vec2i> path;
+    Vec2i pathGoal{-1, -1};
+    bool pathFlying = false;
+    float lp = 100.f;
+    float attackTimer = 0.f;
+    float hitFlash = 0.f;
+    bool inTower = false;
+
+    Order order;
+    int engaged = -1;        // monstre actuellement visé (id), pour l'affichage
+    float abilityCd = 0.f;   // temps avant de pouvoir réutiliser la capacité
+    float abilityTime = 0.f; // durée restante de l'effet
+    float lowLpWarned = 0.f;
+
+    // Bulle de dialogue affichée sur la carte.
+    std::string bubble;
+    float bubbleTime = 0.f;
+};
+
+enum class MonsterType
+{
+    Kankrelat,
+    Blok,
+    Krabe,
+    Frelion,
+    Megatank,
+    Tarentule
+};
+
+struct MonsterSpec
+{
+    const char* name;
+    float hp, damage, range, cooldown, speed;
+    bool flying;
+};
+const MonsterSpec& monsterSpec(MonsterType t);
+
+struct Monster
+{
+    int id = 0;
+    MonsterType type{};
+    int sector = 0;
+    Vec2f pos{};
+    Vec2i home{};
+    std::vector<Vec2i> path;
+    Vec2i pathGoal{-1, -1};
+    bool pathFlying = false;
+    float hp = 0.f;
+    float attackTimer = 0.f;
+    float wanderTimer = 0.f;
+    float hitFlash = 0.f;
+    float stun = 0.f;
+    float phase = 0.f; // animation
+    int target = -1;   // index du Lyokoguerrier visé
+};
+
+struct Beam
+{
+    int sector;
+    Vec2f from, to;
+    Rgb color;
+    float ttl, life;
+};
+
+struct Burst
+{
+    int sector;
+    Vec2f at;
+    Rgb color;
+    float ttl, life;
+};
+
+struct Attack
+{
+    bool active = false;
+    int sector = 0;
+    int tower = 0;
+    bool located = false;
+    bool codeEntering = false;
+    float codeTimer = 0.f;
+    float danger = 0.f; // 0..100 : progression de l'attaque dans le monde réel
+    float elapsed = 0.f;
+    std::string realWorld;
+};
+
+struct ScanState
+{
+    bool running = false;
+    float progress = 0.f; // 0..1 sur l'ensemble des territoires
+    int currentSector() const { return std::min(3, static_cast<int>(progress * 4.f)); }
+};
+
+// Résultat d'un ordre, utile pour l'interface et les tests.
+enum class OrderResult
+{
+    Accepted,
+    AcceptedRisky, // exécuté, mais un équipier a protesté
+    Refused        // impossible (pas sur Lyoko, case inaccessible, autre territoire...)
+};
+
+class Simulation
+{
+public:
+    using Logger = std::function<void(LogKind, const std::string&)>;
+    using Speaker = std::function<void(int warrior, const std::string&)>;
+
+    // Durées publiques (utilisées par l'interface et les tests).
+    static constexpr float TransferTime = 1.2f;
+    static constexpr float ScannerTime = 0.9f;
+    static constexpr float VirtualizationTime = 1.6f;
+    static constexpr float DevirtualizationTime = 1.1f;
+    static constexpr float ScanDuration = 8.f;
+    static constexpr float CodeDuration = 3.f;
+    static constexpr float DangerDuration = 210.f;
+
+    explicit Simulation(std::uint32_t worldSeed);
+
+    void setLogger(Logger l) { m_log = std::move(l); }
+    void setSpeaker(Speaker s) { m_speak = std::move(s); }
+    void update(float dt);
+
+    // --- Commandes du pupitre ---
+    void requestTransfer(const std::vector<int>& warriors, int sector, bool autoVirt);
+    void virtualizeReady(int sector);
+    void devirtualize(const std::vector<int>& warriors);
+    void startScan();
+    bool enterCode();
+    bool returnToPast();
+    void forceAttack(int sector);
+    int defaultSector() const;
+
+    // --- Ordres tactiques ---
+    OrderResult order(int warrior, const Order& o);
+    bool useAbility(int warrior);
+    // Monstre le plus proche d'un Lyokoguerrier (id), -1 si aucun sur son territoire.
+    int nearestMonster(int warrior) const;
+
+    // --- Accès en lecture ---
+    const Sector& sector(int i) const { return *m_sectors[i]; }
+    Sector& sector(int i) { return *m_sectors[i]; }
+    std::vector<Warrior>& warriors() { return m_warriors; }
+    const std::vector<Warrior>& warriors() const { return m_warriors; }
+    const std::vector<Monster>& monsters() const { return m_monsters; }
+    const Monster* monster(int id) const;
+    const std::vector<Beam>& beams() const { return m_beams; }
+    const std::vector<Burst>& bursts() const { return m_bursts; }
+    const Attack& attack() const { return m_attack; }
+    const ScanState& scan() const { return m_scan; }
+    const std::array<int, 3>& scanners() const { return m_scanners; }
+    float time() const { return m_time; }
+    float nextAttackIn() const { return m_nextAttack; }
+    int attacksFoiled() const { return m_foiled; }
+    int returnsToPast() const { return m_returns; }
+    bool canReturnToPast() const { return m_rvlpAvailable; }
+    float flashWhite() const { return m_flashWhite; }
+    float flashGreen() const { return m_flashGreen; }
+    Rng& rng() { return m_rng; }
+
+    int findWarrior(const std::string& key) const;
+    int aelita() const { return 0; }
+
+    // --- Outils de test / de mise en scène ---
+    // Place directement un Lyokoguerrier sur Lyoko (sans passer par les scanners).
+    void debugPlace(int warrior, int sector, Vec2i cell);
+    int debugSpawn(MonsterType type, int sector, Vec2i cell);
+    void debugSetNextAttack(float seconds) { m_nextAttack = seconds; }
+    void setChatter(bool enabled) { m_chatter = enabled; }
+
+private:
+    void log(LogKind k, const std::string& s) const
+    {
+        if (m_log)
+            m_log(k, s);
+    }
+    // Fait parler un Lyokoguerrier (important = ignore la limite de bavardage).
+    void say(int warrior, VoiceEvent ev, bool important = false, const std::string& other = {},
+             const std::string& target = {});
+    int pickWarner(int ordered) const;
+    float threatAt(int sector, Vec2f p, float radius) const;
+    bool fighterNear(int sector, Vec2f p, float radius, int except) const;
+
+    void updateWarriorPipeline(Warrior& w, float dt);
+    void updateWarriorLyoko(int index, float dt);
+    void autonomous(int index, float dt);
+    void updateMonster(Monster& m, float dt);
+    void updateXana(float dt);
+    void updateScan(float dt);
+    void launchAttack(int sector);
+    void endAttack(bool deactivated);
+    void spawnMonsters();
+    void hitWarrior(int index, float dmg);
+    void hitMonster(Monster& m, float dmg, int by);
+    bool fireAt(int index, Monster& m);
+    void moveTo(Warrior& w, Vec2i target, float dt);
+    void moveAlong(Vec2f& pos, std::vector<Vec2i>& path, Vec2i& goal, bool& pathFlying, const Sector& s,
+                   Vec2i target, float speed, float dt, bool flying);
+    void assignScanners();
+    void materialize(int index, const char* reason);
+    void tryEnterTower(int index);
+    Monster* monsterById(int id);
+    float speedOf(const Warrior& w) const;
+
+    Rng m_rng;
+    Logger m_log;
+    Speaker m_speak;
+    std::array<std::unique_ptr<Sector>, TerritoryCount> m_sectors;
+    std::vector<Warrior> m_warriors;
+    std::vector<Monster> m_monsters;
+    std::vector<Beam> m_beams;
+    std::vector<Burst> m_bursts;
+    std::array<int, 3> m_scanners{-1, -1, -1};
+    std::array<float, 4> m_voiceCd{};
+    std::deque<int> m_queue;
+    Attack m_attack;
+    ScanState m_scan;
+    float m_time = 0.f;
+    float m_nextAttack = 0.f;
+    float m_retreatTimer = -1.f;
+    int m_nextMonsterId = 1;
+    int m_foiled = 0;
+    int m_returns = 0;
+    int m_attackCount = 0;
+    bool m_rvlpAvailable = false;
+    bool m_chatter = true;
+    float m_flashWhite = 0.f;
+    float m_flashGreen = 0.f;
+};
