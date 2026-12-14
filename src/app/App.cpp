@@ -175,6 +175,7 @@ std::uint32_t worldSeed(const Options& opt)
 
 App::App(const Options& opt) : m_opt(opt), m_sim(worldSeed(opt))
 {
+    m_diag = opt.diag;
     const auto regular = findFont(false);
     const auto bold = findFont(true);
     if (!regular || !m_font.openFromFile(*regular))
@@ -1013,6 +1014,17 @@ void App::execute(const std::string& line)
             print(LogKind::Info, "Vitesse de simulation : x" + std::to_string(v) + ".");
         }
     }
+    else if (cmd == "xana" && args.size() > 1 && is(args[1], {"diag", "diagnostic", "journal"}))
+    {
+        // Outil de développement, absent de l'aide : révèle les intentions de XANA.
+        if (args.size() > 2 && is(args[2], {"on", "off"}))
+        {
+            m_diag = args[2] == "on";
+            print(LogKind::Dim, std::string("Diagnostic de XANA : ") + (m_diag ? "affiché." : "masqué."));
+        }
+        else
+            printXanaDiag();
+    }
     else if (cmd == "xana")
     {
         const int s = args.size() > 1 ? parseSector(args[1]) : m_sim.rng().range(0, 3);
@@ -1285,6 +1297,29 @@ void App::executeEnergy(const std::vector<std::string>& args)
         return;
     }
     m_sim.setPower(static_cast<PowerSystem>(s), on);
+}
+
+void App::printXanaDiag()
+{
+    const XanaState& x = m_sim.xana();
+    const XanaMemory& mem = m_sim.xanaMemory();
+    print(LogKind::Xana, std::string("[diag] XANA : ") + (m_sim.attack().active ? "attaque en cours" : "en sommeil") +
+                             " — stratégie " + strategyName(x.strategy) + ", changements " +
+                             std::to_string(x.switches) + ", vagues " + std::to_string(x.waves));
+    std::array<int, RoleCount> roles{};
+    for (const auto& m : m_sim.monsters())
+        ++roles[static_cast<int>(m.role)];
+    std::string r;
+    for (int i = 0; i < RoleCount; ++i)
+        if (roles[i])
+            r += std::string(r.empty() ? "" : ", ") + std::to_string(roles[i]) + " " +
+                 roleName(static_cast<MonsterRole>(i));
+    print(LogKind::Dim, "  rôles : " + (r.empty() ? std::string("aucun") : r));
+    print(LogKind::Dim, "  mémoire : " + std::to_string(mem.records().size()) + " attaque(s), escorte " +
+                            std::to_string(mem.escortTendency()).substr(0, 4) + ", véhicules " +
+                            std::to_string(mem.vehicleTendency()).substr(0, 4));
+    for (const auto& line : m_sim.xanaJournal())
+        print(LogKind::Dim, "  " + line);
 }
 
 void App::printVehicle(int v)
@@ -1736,6 +1771,9 @@ void App::drawThreat(sf::RenderTarget& t)
                     14, theme::Red, {x, y}, true));
     y += 22.f;
 
+    if (m_diag && a.active)
+        t.draw(text(std::string("[diag] ") + strategyName(m_sim.xana().strategy), 11, theme::Orange,
+                    {x + 190.f, y - 20.f}));
     t.draw(text("Monde réel", 12, theme::Dim, {x, y}));
     t.draw(text(std::to_string(static_cast<int>(a.active ? a.danger : 0.f)) + " %", 12, theme::Dim, {x + 260.f, y}));
     y += 16.f;
@@ -2223,7 +2261,19 @@ void App::drawMap(sf::RenderTarget& t)
     if (visible)
         for (const auto& m : m_sim.monsters())
             if (m.sector == si)
+            {
                 drawMonster(t, m, toScreen(worldPos(m)));
+                if (m_diag && m.role != MonsterRole::Libre)
+                {
+                    // Diagnostic : rôle confié par XANA (deux lettres) et poste tenu.
+                    static const char* tags[RoleCount] = {"", "DEF", "ASS", "EMB", "DIV", "POU", "INT", "ENC", "REG"};
+                    const std::string tag = tags[static_cast<int>(m.role)];
+                    sf::Text label = text(tag, 11, theme::Orange, toScreen(worldPos(m)) + sf::Vector2f{8.f, -16.f}, true);
+                    label.setOutlineColor(sf::Color::Black);
+                    label.setOutlineThickness(2.f);
+                    t.draw(label);
+                }
+            }
 
     // Véhicules.
     for (int v = 0; v < VehicleCount; ++v)

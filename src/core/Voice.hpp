@@ -55,7 +55,12 @@ enum class VoiceEvent
     VehicleDestroyed,   // véhicule détruit sous lui
     Falling,            // chute vers la mer numérique
     AbilityBlocked,     // capacité incompatible avec le véhicule
-    TakeControls        // le passager reprend les commandes
+    TakeControls,       // le passager reprend les commandes
+    // --- Comportements suspects de XANA, tels que les Lyokoguerriers les observent ---
+    SpotGathering,      // des monstres se regroupent
+    SpotAmbush,         // des monstres immobiles guettent près du passage
+    SpotEncircle,       // des monstres l'entourent
+    SpotChange          // les monstres changent brusquement de comportement
 };
 
 // Renvoie une réplique (vide si le personnage n'a rien à dire pour cet événement).

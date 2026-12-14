@@ -13,7 +13,8 @@ void usage()
                  "  --seed N          graine de génération (territoires et XANA)\n"
                  "  --screenshot F    simule hors écran puis enregistre une capture\n"
                  "  --duration S      durée simulée avant la capture (défaut 5 s)\n"
-                 "  --script S        commandes horodatées, ex. \"1:xana montagne;2:superscan\"\n";
+                 "  --script S        commandes horodatées, ex. \"1:xana montagne;2:superscan\"\n"
+                 "  --diag            mode diagnostic : décisions de XANA et rôles des monstres affichés\n";
 }
 } // namespace
 
@@ -36,6 +37,8 @@ int main(int argc, char** argv)
                 opt.seed = static_cast<std::uint32_t>(std::stoul(next()));
                 opt.seeded = true;
             }
+            else if (a == "--diag")
+                opt.diag = true;
             else if (a == "--screenshot")
                 opt.screenshot = next();
             else if (a == "--duration")

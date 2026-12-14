@@ -5,6 +5,7 @@
 #include "Resources.hpp"
 #include "Vehicle.hpp"
 #include "Voice.hpp"
+#include "Xana.hpp"
 
 #include <array>
 #include <deque>
@@ -162,6 +163,13 @@ struct Monster
     float phase = 0.f; // animation
     int target = -1;   // index du Lyokoguerrier visé
     int targetVehicle = -1; // véhicule visé (piloté par la cible, ou abandonné)
+    // Rôle tactique confié par XANA (Libre : comportement historique, monstres posés à la main).
+    MonsterRole role = MonsterRole::Libre;
+    Vec2i post{-1, -1};    // poste tenu : défense, embuscade, interception, ralliement
+    int focus = -1;        // Lyokoguerrier désigné (poursuite, diversion, assaut sur Aelita)
+    int focusVehicle = -1; // véhicule à intercepter
+    int slot = -1;         // place dans l'encerclement
+    bool triggered = false; // embuscade déclenchée
 };
 
 // Position 3D (x, y horizontaux en cases, z = altitude) d'un personnage ou d'un monstre.
@@ -202,6 +210,36 @@ struct ScanState
     bool running = false;
     float progress = 0.f; // 0..1 sur l'ensemble des territoires
     int currentSector() const { return std::min(3, static_cast<int>(progress * 4.f)); }
+};
+
+// Décision en cours de XANA (cerveau stratégique) : état et diagnostic. Jamais montrée au joueur
+// sauf en mode diagnostic (« xana diag »).
+struct XanaState
+{
+    Strategy strategy = Strategy::Classique;
+    float strategyTime = 0.f;  // depuis l'adoption de la stratégie
+    float reviewTimer = 0.f;
+    float sinceWave = 0.f;
+    int waves = 0;             // vagues de renfort envoyées
+    int switches = 0;          // changements de stratégie pendant l'attaque
+    int initialMonsters = 0;
+    float damageDealt = 0.f;   // depuis l'adoption de la stratégie
+    int monstersLost = 0;
+    bool sighted = false;      // XANA a vu un Lyokoguerrier sur le territoire
+    bool go = false;           // signal de l'assaut coordonné (encerclement)
+    float coordTimer = 0.f;
+    std::array<bool, StrategyCount> abandoned{};
+    std::array<float, StrategyCount> scores{};
+    AttackRecord record;       // observations de l'attaque, versées en mémoire à la fin
+    float escortSum = 0.f, vehicleSum = 0.f;
+    int escortSamples = 0, vehicleSamples = 0;
+    std::array<Vec2f, 4> lastPos{}, velocity{};
+    std::array<Vec2f, 3> lastVehPos{}, vehVelocity{};
+    std::vector<Vec2i> anchors; // points d'embuscade / d'interception (itinéraires probables)
+    Vec2i rally{-1, -1};
+    float spotTimer = 0.f;
+    bool changed = false;      // changement de comportement à signaler
+    std::array<float, 4> spotCd{}; // regroupement, embuscade, encerclement, changement
 };
 
 // Résultat d'un ordre, utile pour l'interface et les tests.
@@ -304,6 +342,11 @@ public:
     float nextAttackIn() const { return m_nextAttack; }
     int attacksFoiled() const { return m_foiled; }
     int returnsToPast() const { return m_returns; }
+    // XANA (diagnostic : ne pas afficher au joueur hors mode diagnostic).
+    const XanaState& xana() const { return m_xana; }
+    const XanaMemory& xanaMemory() const { return m_xanaMemory; }
+    const std::deque<std::string>& xanaJournal() const { return m_xanaJournal; }
+    Situation perceive() const; // ce que XANA observe du territoire attaqué
     bool canReturnToPast() const { return m_rvlpAvailable; }
     float flashWhite() const { return m_flashWhite; }
     float flashGreen() const { return m_flashGreen; }
@@ -317,6 +360,13 @@ public:
     void debugPlace(int warrior, int sector, Vec2i cell);
     int debugSpawn(MonsterType type, int sector, Vec2i cell);
     void debugSetNextAttack(float seconds) { m_nextAttack = seconds; }
+    // Impose une stratégie (tests) : rôles et postes redistribués aussitôt.
+    void debugXanaStrategy(Strategy s);
+    XanaMemory& debugXanaMemory() { return m_xanaMemory; }
+    XanaState& debugXana() { return m_xana; }
+    std::vector<Monster>& debugMonsters() { return m_monsters; }
+    // Rôles redistribués selon la stratégie courante (après des debugSpawn, par exemple).
+    void debugXanaReplan() { applyPlan(); }
     void setChatter(bool enabled) { m_chatter = enabled; }
     // Pose directement un véhicule actif (altitude : sol, ou croisière pour un volant si alt < 0).
     void debugPlaceVehicle(int vehicle, int sector, Vec2i cell, float alt = -1.f);
@@ -343,6 +393,25 @@ private:
     void updateMonster(Monster& m, float dt);
     void updateXana(float dt);
     void updateScan(float dt);
+    // XANA stratégique (SimulationXana.cpp).
+    void xanaOpening();
+    void updateStrategy(float dt);
+    void reviewStrategy();
+    void adoptStrategy(Strategy s, const std::string& why);
+    void applyPlan();
+    void reinforce();
+    void recordAttack(bool xanaWon);
+    void spotSuspicious();
+    void xanaNote(const std::string& s);
+    bool farFromTeam(Vec2i c, float d) const;
+    std::vector<Vec2i> pickPosts(Vec2i around, float rmin, float rmax, int k, const std::vector<Vec2i>& avoid,
+                                 float minFromTeam) const;
+    std::vector<Vec2i> routeAnchors(float along) const;
+    // Tactique individuelle des monstres.
+    void updateMonsterRole(Monster& m, float dt);
+    void engage(Monster& m, int target, int vehicleTarget, float dt);
+    int pickTarget(const Monster& m, float radius, int focus, bool nearTowerOnly) const;
+    bool visibleTo(const Monster& m, int warrior, float radius) const;
     void updateEnergy(float dt);
     void computeLoads();
     void updateResources(float dt);
@@ -408,6 +477,11 @@ private:
     std::vector<Monster> m_monsters;
     std::array<Vehicle, VehicleCount> m_vehicles;
     EnergyGrid m_energy;
+    XanaState m_xana;
+    XanaMemory m_xanaMemory;
+    Rng m_xanaRng;
+    std::deque<std::string> m_xanaJournal;
+    std::array<int, 4> m_targetLoad{}; // assaillants par Lyokoguerrier pendant ce pas
     ResourceGrid m_resources;
     int m_memoryWait = -1; // Lyokoguerrier bloqué dans la file faute de mémoire (alerte déjà donnée)
     std::vector<Beam> m_beams;

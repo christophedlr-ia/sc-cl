@@ -7,6 +7,11 @@ Simulation (fan-made, non officielle) du pupitre de contrôle du SuperCalculateu
 - Quatre territoires générés procéduralement (Forêt, Montagne, Désert, Banquise) avec leurs tours.
 - Virtualisation / dévirtualisation des Lyokoguerriers via trois scanners (transfert → scanner → virtualisation).
 - Attaques régulières de XANA sur un territoire aléatoire, avec conséquences dans le monde réel.
+- XANA stratège : il analyse la situation (répartition, santé, escorte d'Aelita, véhicules, ses forces),
+  choisit une stratégie (défense de la tour, embuscade, diversion, encerclement, concentration, interception,
+  repli), répartit des rôles entre ses monstres selon leur type, en change si elle échoue et se souvient des
+  habitudes du joueur. Ses intentions restent cachées ; les Lyokoguerriers signalent ce qu'ils observent.
+  Diagnostic de développement : `--diag` ou `xana diag`. Voir [docs/XANA.md](docs/XANA.md).
 - Superscan pour localiser la tour activée ; code Lyoko d'Aelita ; retour vers le passé.
 - **Jouez Jérémie** : sélection des Lyokoguerriers, ordres de déplacement (coordonnées, tour), d'attaque,
   d'escorte, de défense et de repli, capacités spéciales, comportement autonome sans ordre.
@@ -38,6 +43,9 @@ cmake --build build -j4
 ./build/sc_tests       # tests unitaires (sans SFML)
 ```
 SFML 3.1 et doctest sont téléchargés automatiquement (FetchContent). Il faut les en-têtes X11/OpenGL/udev habituels.
+
+Options : `--seed N`, `--script "t:commande;…"`, `--screenshot fichier.png --duration S` (capture hors écran),
+`--diag` (affiche les décisions de XANA : rôles des monstres et stratégie, pour le développement).
 
 ## Commandes du pupitre
 | Commande | Effet |

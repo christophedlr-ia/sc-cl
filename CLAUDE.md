@@ -14,7 +14,7 @@ Les visuels restent originaux : Lyokoguerriers = marqueurs/fiches, monstres = gl
 - Police : DejaVu Sans Mono par défaut, surcharge via `SC_CL_FONT` / `SC_CL_FONT_BOLD`.
 - Vérification visuelle (rendu hors écran, nécessite un DISPLAY pour le contexte GL) :
   `./build/sc-cl --seed 7 --screenshot out.png --duration 16 --script "1:xana desert;1.5:superscan;9:virtualiser tous;14:odd defends tour 2"`
-  puis lire le PNG.
+  puis lire le PNG. Ajouter `--diag` pour voir les rôles des monstres et la stratégie de XANA.
 
 ## Architecture
 - `src/core/` (bibliothèque `sc_core`, **sans SFML**, testée) :
@@ -35,6 +35,11 @@ Les visuels restent originaux : Lyokoguerriers = marqueurs/fiches, monstres = gl
     `PowerSystem` (`using Program`) : état marche/arrêt unique dans `EnergyGrid::enabled`, activité dérivée
     une seule fois (`activity()`) pour `computeLoads` et `computeDemands`. Paramètres : `resourceParams()`.
     Règles : `docs/RESSOURCES.md`.
+  - `Xana` (+ `SimulationXana.cpp`) : stratège de XANA. Décision pure dans `Xana.cpp` (`Situation` perçue
+    sans omniscience, `XanaMemory` limitée, `scoreStrategies`/`chooseStrategy`/`strategyObsolete`,
+    `assignRoles`) ; dans `SimulationXana.cpp` : `perceive`, ouverture, révision, plan (postes, itinéraires,
+    ralliement), renforts, signalements (`VoiceEvent::Spot*`), journal de diagnostic, et la tactique par rôle
+    (`updateMonsterRole`). Paramètres : `xanaParams()`. Règles : `docs/XANA.md`.
   - `Camera` : projection Plan (carte 2D actuelle) ou perspective (caméra libre / vue subjective).
     Pas de moteur 3D : voir `docs/ARCHITECTURE-3D.md`.
   - `Voice` : répliques ORIGINALES par personnage et événement (`{nom}`, `{cible}` substitués).
@@ -68,6 +73,12 @@ Les visuels restent originaux : Lyokoguerriers = marqueurs/fiches, monstres = gl
   minutée avance de `dt * m_resources.speed(prog)` (exactement 1 sans saturation). Les paramètres par
   défaut ne doivent jamais limiter une partie sans l'atelier (vérifié par les tests). Hooks de test :
   `debugResources()` (`debugSetMemoryCapacity`, `debugSetCpuCapacity`).
+- XANA : un monstre `MonsterRole::Libre` garde le comportement historique ; seuls les monstres du territoire
+  attaqué reçoivent un rôle. XANA tire avec son propre `m_xanaRng` (ses décisions ne décalent pas `m_rng`).
+  Perception = observable seulement (jamais les ordres ni destinations des guerriers). Apparitions à au moins
+  `minSpawnDistance` de l'équipe. Les intentions ne s'affichent qu'en diagnostic (`--diag`, `xana diag`,
+  absents de l'aide). Hooks de test : `debugXanaStrategy`, `debugXanaMemory`, `debugXana`, `debugMonsters`,
+  `debugXanaReplan`.
 - Hooks de test véhicules : `debugPlaceVehicle`, `debugBoard`, `debugHitVehicle`, `Sector::debugSetTerrain`.
 - Non-régression visuelle : comparer avec `cmp` les captures (`--screenshot`) avant/après une modification
   de structure ; elles sont déterministes à graine et script identiques.

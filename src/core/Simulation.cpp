@@ -82,7 +82,7 @@ const MonsterSpec& monsterSpec(MonsterType t)
     return specs[static_cast<int>(t)];
 }
 
-Simulation::Simulation(std::uint32_t worldSeed) : m_rng(worldSeed)
+Simulation::Simulation(std::uint32_t worldSeed) : m_rng(worldSeed), m_xanaRng(worldSeed * 2654435761u + 0x58414eu)
 {
     for (int i = 0; i < TerritoryCount; ++i)
         m_sectors[i] = std::make_unique<Sector>(static_cast<Territory>(i), worldSeed * 31u + i * 7919u);
@@ -845,6 +845,7 @@ void Simulation::update(float dt)
     for (std::size_t i = 0; i < m_warriors.size(); ++i)
         if (m_warriors[i].state == WState::Lyoko)
             updateWarriorLyoko(static_cast<int>(i), dt);
+    m_targetLoad.fill(0);
     for (auto& m : m_monsters)
         if (m.hp > 0.f) // un monstre détruit ce tour-ci ne doit plus agir
             updateMonster(m, dt);
@@ -1378,6 +1379,12 @@ void Simulation::updateMonster(Monster& m, float dt)
         m.stun -= dt;
         return;
     }
+    // Monstre engagé par XANA : comportement de son rôle (SimulationXana.cpp).
+    if (m.role != MonsterRole::Libre)
+    {
+        updateMonsterRole(m, dt);
+        return;
+    }
 
     // Cible : Aelita en priorité (c'est elle que XANA veut), sinon le plus proche.
     int target = -1;
@@ -1413,38 +1420,7 @@ void Simulation::updateMonster(Monster& m, float dt)
 
     if (target >= 0 || vehicleTarget >= 0)
     {
-        m.target = target;
-        m.targetVehicle = vehicleTarget;
-        // Sur un véhicule, la portée se mesure en 3D : un appareil haut perché est plus difficile à toucher.
-        const Vec2f tp = vehicleTarget >= 0 ? m_vehicles[vehicleTarget].pos : m_warriors[target].pos;
-        const float d = vehicleTarget >= 0 ? util::length(worldPos(m_vehicles[vehicleTarget]) - worldPos(m))
-                                           : util::dist(tp, m.pos);
-        if (d > spec.range * 0.85f)
-        {
-            const Vec2i tc = util::cellOf(tp);
-            moveAlong(m, s, spec.flying ? tc : s.nearestWalkable(tc), spec.speed, dt, spec.flying);
-        }
-        else if (m.attackTimer <= 0.f)
-        {
-            m.attackTimer = spec.cooldown * m_rng.uniform(0.85f, 1.2f);
-            m_beams.push_back({m.sector, m.pos, tp, {255, 60, 60}, 0.3f, 0.3f});
-            if (m_rng.chance(0.55f))
-            {
-                // Un Bouclier actif protège sa cible et, à bord, tout l'appareil (mêmes occupants, même position).
-                auto shieldOn = [this](int i)
-                { return m_warriors[i].ability == Ability::Bouclier && m_warriors[i].abilityTime > 0.f; };
-                bool shielded = target >= 0 && shieldOn(target);
-                if (vehicleTarget >= 0)
-                    for (int r : m_vehicles[vehicleTarget].riders)
-                        shielded = shielded || shieldOn(r);
-                if (vehicleTarget < 0)
-                    hitWarrior(target, spec.damage); // à pied : il gère lui-même son Bouclier
-                else if (shielded)                   // tir absorbé : ni l'appareil ni l'équipage ne sont touchés
-                    m_bursts.push_back({m.sector, m_vehicles[vehicleTarget].pos, {150, 220, 255}, 0.3f, 0.3f});
-                else
-                    hitVehicle(vehicleTarget, spec.damage); // le véhicule encaisse pour son équipage
-            }
-        }
+        engage(m, target, vehicleTarget, dt);
         return;
     }
 
@@ -1457,6 +1433,47 @@ void Simulation::updateMonster(Monster& m, float dt)
         m.home = s.randomWalkableNear(m_rng, m.home, 0.f, 4.f);
     }
     moveAlong(m, s, m.home, spec.speed * 0.4f, dt, spec.flying);
+}
+
+void Simulation::engage(Monster& m, int target, int vehicleTarget, float dt)
+{
+    // Règles de combat communes à tous les monstres : s'approcher à portée, puis tirer.
+    const MonsterSpec& spec = monsterSpec(m.type);
+    const Sector& s = *m_sectors[m.sector];
+    m.target = target;
+    m.targetVehicle = vehicleTarget;
+    // Sur un véhicule, la portée se mesure en 3D : un appareil haut perché est plus difficile à toucher.
+    const Vec2f tp = vehicleTarget >= 0 ? m_vehicles[vehicleTarget].pos : m_warriors[target].pos;
+    const float d = vehicleTarget >= 0 ? util::length(worldPos(m_vehicles[vehicleTarget]) - worldPos(m))
+                                       : util::dist(tp, m.pos);
+    if (d > spec.range * 0.85f)
+    {
+        const Vec2i tc = util::cellOf(tp);
+        moveAlong(m, s, spec.flying ? tc : s.nearestWalkable(tc), spec.speed, dt, spec.flying);
+    }
+    else if (m.attackTimer <= 0.f)
+    {
+        m.attackTimer = spec.cooldown * m_rng.uniform(0.85f, 1.2f);
+        m_beams.push_back({m.sector, m.pos, tp, {255, 60, 60}, 0.3f, 0.3f});
+        if (m_rng.chance(0.55f))
+        {
+            // Un Bouclier actif protège sa cible et, à bord, tout l'appareil (mêmes occupants, même position).
+            auto shieldOn = [this](int i)
+            { return m_warriors[i].ability == Ability::Bouclier && m_warriors[i].abilityTime > 0.f; };
+            bool shielded = target >= 0 && shieldOn(target);
+            if (vehicleTarget >= 0)
+                for (int r : m_vehicles[vehicleTarget].riders)
+                    shielded = shielded || shieldOn(r);
+            if (m_attack.active && m.sector == m_attack.sector && !shielded)
+                m_xana.damageDealt += spec.damage; // bilan de la stratégie en cours
+            if (vehicleTarget < 0)
+                hitWarrior(target, spec.damage); // à pied : il gère lui-même son Bouclier
+            else if (shielded)                   // tir absorbé : ni l'appareil ni l'équipage ne sont touchés
+                m_bursts.push_back({m.sector, m_vehicles[vehicleTarget].pos, {150, 220, 255}, 0.3f, 0.3f});
+            else
+                hitVehicle(vehicleTarget, spec.damage); // le véhicule encaisse pour son équipage
+        }
+    }
 }
 
 void Simulation::hitWarrior(int index, float dmg)
@@ -1485,6 +1502,8 @@ void Simulation::hitMonster(Monster& m, float dmg, int by)
     m.hitFlash = 1.f;
     if (m.hp <= 0.f)
     {
+        if (m_attack.active && m.sector == m_attack.sector)
+            ++m_xana.monstersLost;
         m_bursts.push_back({m.sector, m.pos, {255, 120, 60}, 0.7f, 0.7f});
         log(LogKind::Dim, m_warriors[by].name + " a détruit un " + monsterSpec(m.type).name + ".");
         if (m_rng.chance(0.5f))
@@ -1540,6 +1559,7 @@ void Simulation::launchAttack(int sector)
     log(LogKind::Xana, "Monde réel : " + m_attack.realWorld);
     log(LogKind::Dim, "Conseil : lancez un « superscan » pour localiser la tour.");
     spawnMonsters();
+    xanaOpening();
 }
 
 void Simulation::spawnMonsters()
@@ -1552,16 +1572,24 @@ void Simulation::spawnMonsters()
         {MonsterType::Krabe, MonsterType::Kankrelat, MonsterType::Megatank},
         {MonsterType::Blok, MonsterType::Megatank, MonsterType::Tarentule}};
     const int count = 3 + std::min(m_attackCount - 1, 4) + m_rng.range(0, 2);
+    const float keepOff = xanaParams().minSpawnDistance;
     for (int i = 0; i < count; ++i)
     {
-        const int id = debugSpawn(pools[m_attack.sector][m_rng.range(0, 2)], m_attack.sector,
-                                  s.randomWalkableNear(m_rng, tower, 2.f, 9.f));
+        const MonsterType type = pools[m_attack.sector][m_rng.range(0, 2)];
+        Vec2i c = s.randomWalkableNear(m_rng, tower, 2.f, 9.f);
+        // Jamais d'apparition sous le nez d'un Lyokoguerrier (déjà sur place au déclenchement).
+        for (int tries = 0; tries < 8 && !farFromTeam(c, keepOff); ++tries)
+            c = s.randomWalkableNear(m_rng, tower, 2.f, 14.f);
+        if (!farFromTeam(c, keepOff))
+            continue;
+        const int id = debugSpawn(type, m_attack.sector, c);
         monsterById(id)->phase = m_rng.uniform(0.f, 6.f);
     }
 }
 
 void Simulation::endAttack(bool deactivated)
 {
+    recordAttack(!deactivated);
     Sector& s = *m_sectors[m_attack.sector];
     Tower& t = s.towers()[m_attack.tower];
     if (deactivated)
@@ -1625,17 +1653,8 @@ void Simulation::updateXana(float dt)
         if (before < step && m_attack.danger >= step)
             log(LogKind::Xana, "L'attaque s'aggrave dans le monde réel : " + std::to_string(step) + " %.");
 
-    // Renforts réguliers tant que l'attaque dure.
-    if (static_cast<int>(m_attack.elapsed / 40.f) != static_cast<int>((m_attack.elapsed - dt) / 40.f))
-    {
-        const auto alive = std::count_if(m_monsters.begin(), m_monsters.end(),
-                                         [this](const Monster& m) { return m.sector == m_attack.sector; });
-        if (alive < 10)
-        {
-            log(LogKind::Xana, "XANA envoie des renforts !");
-            spawnMonsters();
-        }
-    }
+    // Analyse, révision de la stratégie, renforts placés (SimulationXana.cpp).
+    updateStrategy(dt);
 
     if (m_attack.danger >= 100.f)
     {
@@ -1668,3 +1687,5 @@ void Simulation::updateXana(float dt)
 // Instanciations utilisées par SimulationVehicles.cpp (véhicules : mêmes champs que Warrior/Monster).
 template void Simulation::moveAlong<Vehicle>(Vehicle&, const Sector&, Vec2i, float, float, bool, int);
 template void Simulation::settle<Vehicle>(Vehicle&, bool) const;
+// … et par SimulationXana.cpp (tactique des monstres).
+template void Simulation::moveAlong<Monster>(Monster&, const Sector&, Vec2i, float, float, bool, int);

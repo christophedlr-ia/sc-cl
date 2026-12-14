@@ -18,6 +18,7 @@ struct Options
     std::string screenshot;  // si non vide : rendu hors écran puis sortie
     float duration = 5.f;    // durée simulée avant la capture
     std::vector<std::pair<float, std::string>> script; // commandes horodatées
+    bool diag = false;       // diagnostic de XANA (développement / tests), jamais par défaut
 };
 
 class App
@@ -50,6 +51,7 @@ private:
     void printStatus();
     void printVehicle(int v);
     void printEnergy();
+    void printXanaDiag();
     void executeEnergy(const std::vector<std::string>& args);
     void printResources();
     void executeResources(const std::vector<std::string>& args);
@@ -105,5 +107,6 @@ private:
     bool m_paused = false;
     bool m_quit = false;
     bool m_wasLocated = false;
+    bool m_diag = false; // diagnostic de XANA : stratégie, rôles, journal des décisions
     float m_realTime = 0.f;
 };
