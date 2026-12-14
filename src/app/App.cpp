@@ -1,0 +1,1845 @@
+#include "App.hpp"
+
+#include "Gfx.hpp"
+#include "Noise.hpp"
+#include "SectorPainter.hpp"
+#include "Theme.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <iomanip>
+#include <iostream>
+#include <numbers>
+#include <random>
+#include <sstream>
+
+using gfx::alpha;
+using gfx::mix;
+
+namespace
+{
+constexpr float Pi = std::numbers::pi_v<float>;
+const sf::Vector2f MapOrigin{348.f, 86.f};
+constexpr float Cell = static_cast<float>(SectorCellPx);
+
+std::optional<std::string> findFont(bool bold)
+{
+    if (const char* env = std::getenv(bold ? "SC_CL_FONT_BOLD" : "SC_CL_FONT"))
+        if (std::filesystem::exists(env))
+            return env;
+    const char* regular[] = {"/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+                             "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+                             "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+                             "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+                             "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+                             "C:/Windows/Fonts/consola.ttf",
+                             "/System/Library/Fonts/Menlo.ttc"};
+    const char* boldFonts[] = {"/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+                               "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf",
+                               "/usr/share/fonts/dejavu/DejaVuSansMono-Bold.ttf",
+                               "/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf",
+                               "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
+                               "C:/Windows/Fonts/consolab.ttf"};
+    if (bold)
+        for (const char* p : boldFonts)
+            if (std::filesystem::exists(p))
+                return p;
+    for (const char* p : regular)
+        if (std::filesystem::exists(p))
+            return p;
+    return std::nullopt;
+}
+
+std::string clockText(float seconds)
+{
+    const int s = static_cast<int>(seconds);
+    std::ostringstream os;
+    os << std::setfill('0') << std::setw(2) << s / 3600 << ':' << std::setw(2) << (s / 60) % 60 << ':' << std::setw(2)
+       << s % 60;
+    return os.str();
+}
+
+int parseSector(const std::string& w)
+{
+    if (w == "foret" || w == "f")
+        return 0;
+    if (w == "montagne" || w == "m")
+        return 1;
+    if (w == "desert" || w == "d")
+        return 2;
+    if (w == "banquise" || w == "glace" || w == "b")
+        return 3;
+    return -1;
+}
+
+int parseInt(const std::string& s)
+{
+    if (s.empty() || s.size() > 6)
+        return -1;
+    for (char c : s)
+        if (c < '0' || c > '9')
+            return -1;
+    return std::atoi(s.c_str());
+}
+
+bool is(const std::string& w, std::initializer_list<const char*> options)
+{
+    for (const char* o : options)
+        if (w == o)
+            return true;
+    return false;
+}
+
+// Polygone régulier (glyphes des monstres, tours, marqueurs).
+sf::ConvexShape polygon(int n, float r, float rot = 0.f)
+{
+    sf::ConvexShape s(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i)
+    {
+        const float a = rot + 2.f * Pi * i / n;
+        s.setPoint(static_cast<std::size_t>(i), {std::cos(a) * r, std::sin(a) * r});
+    }
+    return s;
+}
+
+void thickLine(sf::RenderTarget& t, sf::Vector2f a, sf::Vector2f b, float w, sf::Color c)
+{
+    const sf::Vector2f d = b - a;
+    const float len = d.length();
+    if (len < 0.01f)
+        return;
+    const sf::Vector2f n = sf::Vector2f{-d.y, d.x} / len * (w / 2.f);
+    sf::VertexArray q(sf::PrimitiveType::TriangleStrip, 4);
+    q[0] = {a + n, c};
+    q[1] = {a - n, c};
+    q[2] = {b + n, c};
+    q[3] = {b - n, c};
+    t.draw(q);
+}
+
+void dashedLine(sf::RenderTarget& t, sf::Vector2f a, sf::Vector2f b, float w, sf::Color c, float dash, float offset)
+{
+    const sf::Vector2f d = b - a;
+    const float len = d.length();
+    if (len < 0.01f)
+        return;
+    const sf::Vector2f u = d / len;
+    for (float s = std::fmod(offset, dash * 2.f) - dash * 2.f; s < len; s += dash * 2.f)
+    {
+        const float s0 = std::max(0.f, s), s1 = std::min(len, s + dash);
+        if (s1 > s0)
+            thickLine(t, a + u * s0, a + u * s1, w, c);
+    }
+}
+
+void ring(sf::RenderTarget& t, sf::Vector2f c, float r, float w, sf::Color col)
+{
+    sf::CircleShape s(r, 48);
+    s.setOrigin({r, r});
+    s.setPosition(c);
+    s.setFillColor(sf::Color::Transparent);
+    s.setOutlineThickness(w);
+    s.setOutlineColor(col);
+    t.draw(s);
+}
+
+void disc(sf::RenderTarget& t, sf::Vector2f c, float r, sf::Color col)
+{
+    sf::CircleShape s(r, 32);
+    s.setOrigin({r, r});
+    s.setPosition(c);
+    s.setFillColor(col);
+    t.draw(s);
+}
+
+// Anneau en pointillés tournant (sélection, cibles).
+void dashedRing(sf::RenderTarget& t, sf::Vector2f c, float r, float w, sf::Color col, float rot, int segments = 8)
+{
+    for (int i = 0; i < segments; ++i)
+    {
+        const float a0 = rot + 2.f * Pi * i / segments;
+        const float a1 = a0 + Pi / segments;
+        thickLine(t, c + sf::Vector2f{std::cos(a0), std::sin(a0)} * r, c + sf::Vector2f{std::cos(a1), std::sin(a1)} * r,
+                  w, col);
+    }
+}
+
+// Initialise le RNG AVANT la construction de la simulation (graine reproductible).
+std::uint32_t worldSeed(const Options& opt)
+{
+    return opt.seeded ? opt.seed : std::random_device{}();
+}
+} // namespace
+
+App::App(const Options& opt) : m_opt(opt), m_sim(worldSeed(opt))
+{
+    const auto regular = findFont(false);
+    const auto bold = findFont(true);
+    if (!regular || !m_font.openFromFile(*regular))
+        throw std::runtime_error("Aucune police à chasse fixe trouvée (définissez SC_CL_FONT).");
+    if (!bold || !m_fontBold.openFromFile(*bold))
+        (void)m_fontBold.openFromFile(*regular);
+
+    m_sim.setLogger([this](LogKind k, const std::string& s) { print(k, s); });
+    m_sim.setSpeaker(
+        [this](int w, const std::string& s)
+        {
+            const Warrior& war = m_sim.warriors()[w];
+            m_console.print(gfx::toSf(war.color), war.name + " : « " + s + " »", m_realTime);
+        });
+    buildStaticTextures();
+
+    print(LogKind::Ok, "SuperCalculateur en ligne. Interface de contrôle initialisée.");
+    print(LogKind::Dim, "Territoires générés : Forêt, Montagne, Désert, Banquise.");
+    print(LogKind::Info, "Tapez « aide » pour les commandes, « aide ordres » pour diriger l'équipe.");
+}
+
+void App::buildStaticTextures()
+{
+    for (int i = 0; i < TerritoryCount; ++i)
+    {
+        if (!m_sectorTex[i].loadFromImage(paintSector(m_sim.sector(i))))
+            throw std::runtime_error("Création de texture impossible.");
+        m_sectorTex[i].setSmooth(true);
+    }
+
+    // Fond : dégradé, pistes de circuit procédurales et vignettage.
+    const unsigned W = static_cast<unsigned>(LogicalW), H = static_cast<unsigned>(LogicalH);
+    sf::Image bg({W, H}, theme::Background);
+    const Noise n(1234u);
+    for (unsigned y = 0; y < H; ++y)
+        for (unsigned x = 0; x < W; ++x)
+        {
+            const float fx = x / LogicalW - 0.5f, fy = y / LogicalH - 0.5f;
+            const float vig = std::clamp(1.1f - (fx * fx + fy * fy) * 1.6f, 0.f, 1.f);
+            const float cloud = n.fbm(x * 0.004f, y * 0.004f, 4);
+            bg.setPixel({x, y}, mix({2, 6, 14}, {10, 30, 60}, cloud * vig));
+        }
+    std::mt19937 g(42u);
+    std::uniform_int_distribution<int> rx(0, W / 8 - 1), ry(0, H / 8 - 1), len(4, 30), dir(0, 3);
+    for (int trace = 0; trace < 260; ++trace)
+    {
+        int x = rx(g) * 8, y = ry(g) * 8;
+        int d = dir(g);
+        for (int seg = 0; seg < 3; ++seg)
+        {
+            const int l = len(g) * 4;
+            for (int i = 0; i < l; ++i)
+            {
+                if (x < 1 || y < 1 || x >= int(W) - 1 || y >= int(H) - 1)
+                    break;
+                const sf::Color old = bg.getPixel({unsigned(x), unsigned(y)});
+                bg.setPixel({unsigned(x), unsigned(y)}, mix(old, {40, 110, 170}, 0.35f));
+                x += (d == 0) - (d == 1);
+                y += (d == 2) - (d == 3);
+            }
+            d = (d < 2) ? 2 + (g() & 1) : (g() & 1);
+        }
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+                if (x + dx > 0 && y + dy > 0 && x + dx < int(W) && y + dy < int(H))
+                    bg.setPixel({unsigned(x + dx), unsigned(y + dy)}, {60, 150, 210});
+    }
+    if (!m_background.loadFromImage(bg))
+        throw std::runtime_error("Création de texture impossible.");
+}
+
+// ---------------------------------------------------------------------------
+// Boucle principale
+// ---------------------------------------------------------------------------
+
+int App::run()
+{
+    sf::ContextSettings settings;
+    settings.antiAliasingLevel = 4;
+    sf::RenderWindow window(sf::VideoMode({1600u, 900u}), "SuperCalculateur - Interface de controle",
+                            sf::Style::Default, sf::State::Windowed, settings);
+    window.setFramerateLimit(60);
+    window.setKeyRepeatEnabled(true);
+
+    auto updateView = [&window]
+    {
+        // Letterbox : on garde le ratio 16:9 de l'interface.
+        const sf::Vector2f size(window.getSize());
+        const float scale = std::min(size.x / LogicalW, size.y / LogicalH);
+        sf::View view(sf::FloatRect({0.f, 0.f}, {LogicalW, LogicalH}));
+        const float vw = LogicalW * scale / size.x, vh = LogicalH * scale / size.y;
+        view.setViewport(sf::FloatRect({(1.f - vw) / 2.f, (1.f - vh) / 2.f}, {vw, vh}));
+        window.setView(view);
+    };
+    updateView();
+
+    sf::Clock clock;
+    while (window.isOpen() && !m_quit)
+    {
+        while (const std::optional event = window.pollEvent())
+        {
+            if (event->is<sf::Event::Closed>())
+                window.close();
+            else if (event->is<sf::Event::Resized>())
+                updateView();
+            else
+                handleEvent(*event, window);
+        }
+        const float dt = std::min(clock.restart().asSeconds(), 0.1f);
+        step(dt);
+
+        window.clear(sf::Color::Black);
+        render(window);
+        window.display();
+    }
+    return 0;
+}
+
+int App::screenshot()
+{
+    std::size_t next = 0;
+    const float dt = 1.f / 60.f;
+    for (float t = 0.f; t < m_opt.duration; t += dt)
+    {
+        while (next < m_opt.script.size() && m_opt.script[next].first <= t)
+            execute(m_opt.script[next++].second);
+        step(dt);
+    }
+    sf::RenderTexture rt({1600u, 900u});
+    rt.clear(sf::Color::Black);
+    render(rt);
+    rt.display();
+    if (!rt.getTexture().copyToImage().saveToFile(m_opt.screenshot))
+        return 1;
+    std::cout << "Capture enregistrée : " << m_opt.screenshot << '\n';
+    return 0;
+}
+
+void App::step(float dt)
+{
+    m_realTime += dt;
+    if (!m_paused)
+    {
+        // Sous-pas pour garder une simulation stable en vitesse rapide.
+        const int sub = static_cast<int>(std::ceil(m_speed));
+        for (int i = 0; i < sub; ++i)
+            m_sim.update(dt * m_speed / sub);
+    }
+    const bool located = m_sim.attack().active && m_sim.attack().located;
+    if (located && !m_wasLocated)
+        m_view = m_sim.attack().sector; // bascule automatique sur le territoire attaqué
+    m_wasLocated = located;
+}
+
+// ---------------------------------------------------------------------------
+// Entrées
+// ---------------------------------------------------------------------------
+
+std::optional<Vec2f> App::mapCell(sf::Vector2f p) const
+{
+    if (!m_mapRect.contains(p))
+        return std::nullopt;
+    return Vec2f{(p.x - MapOrigin.x) / Cell, (p.y - MapOrigin.y) / Cell};
+}
+
+sf::Vector2f App::toScreen(Vec2f cell) const
+{
+    return MapOrigin + gfx::toSf(cell) * Cell;
+}
+
+void App::handleEvent(const sf::Event& e, sf::RenderWindow& window)
+{
+    using K = sf::Keyboard::Key;
+    const bool ctrl = sf::Keyboard::isKeyPressed(K::LControl) || sf::Keyboard::isKeyPressed(K::RControl);
+    const bool shift = sf::Keyboard::isKeyPressed(K::LShift) || sf::Keyboard::isKeyPressed(K::RShift);
+
+    if (const auto* t = e.getIf<sf::Event::TextEntered>())
+    {
+        if (!ctrl)
+            m_console.textEntered(t->unicode);
+    }
+    else if (const auto* k = e.getIf<sf::Event::KeyPressed>())
+    {
+        if (ctrl)
+        {
+            // Ctrl+1..4 : sélection directe (Maj pour ajouter), Ctrl+A : toute l'équipe.
+            const K digits[] = {K::Num1, K::Num2, K::Num3, K::Num4};
+            const int order[] = {0, 1, 2, 3};
+            for (int i = 0; i < 4; ++i)
+                if (k->code == digits[i])
+                    select({order[i]}, shift);
+            if (k->code == K::A)
+                select({0, 1, 2, 3});
+            return;
+        }
+        switch (k->code)
+        {
+            case K::Enter: execute(m_console.keyEnter()); break;
+            case K::Backspace: m_console.keyBackspace(); break;
+            case K::Delete: m_console.keyDelete(); break;
+            case K::Left: m_console.keyLeft(); break;
+            case K::Right: m_console.keyRight(); break;
+            case K::Up: m_console.historyUp(); break;
+            case K::Down: m_console.historyDown(); break;
+            case K::Home: m_console.keyHome(); break;
+            case K::End:
+                m_console.keyEnd();
+                m_console.scroll(-100000);
+                break;
+            case K::PageUp: m_console.scroll(5); break;
+            case K::PageDown: m_console.scroll(-5); break;
+            case K::Tab: m_console.complete(completionWords()); break;
+            case K::Escape: m_selection.clear(); break;
+            case K::F1: m_view = 0; break;
+            case K::F2: m_view = 1; break;
+            case K::F3: m_view = 2; break;
+            case K::F4: m_view = 3; break;
+            case K::F5:
+                for (int w : m_selection)
+                    m_sim.useAbility(w);
+                break;
+            default: break;
+        }
+    }
+    else if (const auto* w = e.getIf<sf::Event::MouseWheelScrolled>())
+        m_console.scroll(w->delta > 0 ? 3 : -3);
+    else if (const auto* m = e.getIf<sf::Event::MouseMoved>())
+        m_hover = mapCell(window.mapPixelToCoords(m->position));
+    else if (const auto* b = e.getIf<sf::Event::MouseButtonPressed>())
+    {
+        const sf::Vector2f p = window.mapPixelToCoords(b->position);
+        if (b->button == sf::Mouse::Button::Left)
+            leftClick(p, shift);
+        else if (b->button == sf::Mouse::Button::Right)
+            rightClick(p, shift);
+    }
+}
+
+void App::leftClick(sf::Vector2f p, bool additive)
+{
+    for (int i = 0; i < TerritoryCount; ++i)
+        if (m_thumbRects[i].contains(p))
+            m_view = i;
+    for (int i = 0; i < 4; ++i)
+        if (m_cardRects[i].contains(p))
+            select({i}, additive);
+    if (const auto cell = mapCell(p))
+    {
+        for (std::size_t i = 0; i < m_sim.warriors().size(); ++i)
+        {
+            const Warrior& w = m_sim.warriors()[i];
+            if (w.state == WState::Lyoko && w.sector == m_view && util::dist(w.pos, *cell) < 1.6f)
+            {
+                select({static_cast<int>(i)}, additive);
+                return;
+            }
+        }
+        if (!additive)
+            m_selection.clear(); // clic dans le vide : désélection
+    }
+}
+
+void App::rightClick(sf::Vector2f p, bool defend)
+{
+    const auto cell = mapCell(p);
+    if (!cell)
+        return;
+    if (m_selection.empty())
+    {
+        print(LogKind::Warn, "Aucun Lyokoguerrier sélectionné (clic gauche sur un marqueur ou une fiche).");
+        return;
+    }
+    // Ordres donnés uniquement aux membres de la sélection présents sur ce territoire.
+    std::vector<int> who;
+    for (int w : m_selection)
+    {
+        const Warrior& war = m_sim.warriors()[w];
+        if (war.state == WState::Lyoko && war.sector == m_view)
+            who.push_back(w);
+        else
+            print(LogKind::Dim, war.name + " n'est pas sur ce territoire.");
+    }
+    if (who.empty())
+        return;
+
+    Order o;
+    // 1) un monstre visible sous le curseur → attaque
+    if (sectorVisible(m_view))
+        for (const auto& m : m_sim.monsters())
+            if (m.sector == m_view && util::dist(m.pos, *cell) < 1.5f)
+            {
+                o.type = OrderType::Attack;
+                o.monster = m.id;
+                issue(who, o);
+                return;
+            }
+    // 2) une tour → s'y rendre (Maj : la défendre)
+    const auto& towers = m_sim.sector(m_view).towers();
+    for (std::size_t t = 0; t < towers.size(); ++t)
+        if (util::dist(util::center(towers[t].cell), *cell) < 1.5f)
+        {
+            o.type = defend ? OrderType::Defend : OrderType::Tower;
+            o.tower = static_cast<int>(t);
+            issue(who, o);
+            return;
+        }
+    // 3) un coéquipier → l'escorter
+    for (std::size_t i = 0; i < m_sim.warriors().size(); ++i)
+    {
+        const Warrior& w = m_sim.warriors()[i];
+        if (w.state == WState::Lyoko && w.sector == m_view && util::dist(w.pos, *cell) < 1.5f && !isSelected(int(i)))
+        {
+            o.type = OrderType::Escort;
+            o.ally = static_cast<int>(i);
+            issue(who, o);
+            return;
+        }
+    }
+    // 4) sinon, une case → s'y rendre (Maj : défendre la position)
+    o.type = defend ? OrderType::Defend : OrderType::Move;
+    o.cell = util::cellOf(*cell);
+    issue(who, o);
+}
+
+void App::select(const std::vector<int>& who, bool additive)
+{
+    if (!additive)
+        m_selection.clear();
+    for (int w : who)
+    {
+        const auto it = std::find(m_selection.begin(), m_selection.end(), w);
+        if (it == m_selection.end())
+            m_selection.push_back(w);
+        else if (additive && who.size() == 1)
+            m_selection.erase(it); // Maj+clic sur un sélectionné : le retire
+    }
+    // Centrer la vue sur le territoire du premier sélectionné.
+    for (int w : m_selection)
+        if (m_sim.warriors()[w].state == WState::Lyoko)
+        {
+            m_view = m_sim.warriors()[w].sector;
+            break;
+        }
+}
+
+bool App::isSelected(int w) const
+{
+    return std::find(m_selection.begin(), m_selection.end(), w) != m_selection.end();
+}
+
+// ---------------------------------------------------------------------------
+// Commandes
+// ---------------------------------------------------------------------------
+
+std::vector<std::string> App::completionWords() const
+{
+    return {"aide",     "statut",      "superscan", "scan",      "transfert", "virtualisation", "virtualiser",
+            "devirtualiser", "code",   "lyoko",     "rvlp",      "tours",     "monstres",       "secteur",
+            "foret",    "montagne",    "desert",    "banquise",  "aelita",    "ulrich",         "yumi",
+            "odd",      "tous",        "effacer",   "pause",     "vitesse",   "xana",           "quitter",
+            "va",       "tour",        "attaque",   "escorte",   "defends",   "repli",          "auto",
+            "pouvoir",  "selection",   "ordres",    "arrivee"};
+}
+
+std::vector<int> App::parseWarriors(const std::vector<std::string>& args, std::size_t from, int* sectorOut)
+{
+    std::vector<int> out;
+    for (std::size_t i = from; i < args.size(); ++i)
+    {
+        const std::string& a = args[i];
+        if (a == "et")
+            continue;
+        if (a == "tous" || a == "all" || a == "equipe")
+        {
+            // Aelita en dernier : les combattants partent en éclaireurs.
+            for (int w : {1, 2, 3, 0})
+                if (std::find(out.begin(), out.end(), w) == out.end())
+                    out.push_back(w);
+            continue;
+        }
+        if (const int s = parseSector(a); s >= 0 && sectorOut)
+        {
+            *sectorOut = s;
+            continue;
+        }
+        const int w = m_sim.findWarrior(a);
+        if (w < 0)
+            print(LogKind::Warn, "Lyokoguerrier inconnu : « " + a + " ».");
+        else if (std::find(out.begin(), out.end(), w) == out.end())
+            out.push_back(w);
+    }
+    return out;
+}
+
+int App::parseMonster(const std::string& s, int forWarrior) const
+{
+    // « #12 » ou « 12 » : identifiant ; sinon un nom de type (le plus proche de ce type).
+    std::string id = s;
+    if (!id.empty() && id[0] == '#')
+        id = id.substr(1);
+    if (const int n = parseInt(id); n >= 0)
+        return n;
+    const Warrior& w = m_sim.warriors()[forWarrior];
+    int best = -1;
+    float bestD = 1e9f;
+    for (const auto& m : m_sim.monsters())
+        if (m.sector == w.sector && util::fold(monsterSpec(m.type).name) == s)
+        {
+            const float d = util::dist(m.pos, w.pos);
+            if (d < bestD)
+            {
+                bestD = d;
+                best = m.id;
+            }
+        }
+    return best;
+}
+
+void App::issue(const std::vector<int>& who, Order o)
+{
+    for (int w : who)
+    {
+        Order per = o;
+        if (per.type == OrderType::Escort && per.ally == w)
+            continue;
+        m_sim.order(w, per);
+    }
+}
+
+bool App::executeOrder(const std::vector<int>& who, const std::vector<std::string>& args, std::size_t v)
+{
+    const std::string& verb = args[v];
+    auto arg = [&](std::size_t k) -> std::string { return v + k < args.size() ? args[v + k] : std::string(); };
+    auto towerNumber = [&](std::size_t k) { return parseInt(arg(k)) - 1; };
+
+    Order o;
+    if (is(verb, {"va", "aller", "vas", "deplace", "deplacer", "bouge", "rejoins", "rejoindre"}))
+    {
+        if (arg(1) == "tour")
+        {
+            o.type = OrderType::Tower;
+            o.tower = towerNumber(2);
+            if (o.tower < 0)
+            {
+                print(LogKind::Warn, "Usage : <noms> va tour <n>");
+                return true;
+            }
+        }
+        else if (is(arg(1), {"arrivee", "depart", "base"}))
+            o.type = OrderType::Retreat;
+        else if (parseInt(arg(1)) >= 0 && parseInt(arg(2)) >= 0)
+        {
+            o.type = OrderType::Move;
+            o.cell = {parseInt(arg(1)), parseInt(arg(2))};
+        }
+        else if (const int ally = m_sim.findWarrior(arg(1)); ally >= 0)
+        {
+            o.type = OrderType::Escort;
+            o.ally = ally;
+        }
+        else
+        {
+            print(LogKind::Warn, "Usage : <noms> va <x> <y> | va tour <n> | va arrivee | va <coéquipier>");
+            return true;
+        }
+    }
+    else if (verb == "tour")
+    {
+        o.type = OrderType::Tower;
+        o.tower = towerNumber(1);
+        if (o.tower < 0)
+        {
+            print(LogKind::Warn, "Usage : <noms> tour <n>");
+            return true;
+        }
+    }
+    else if (is(verb, {"attaque", "attaquer", "attaquez", "tire", "frappe", "detruis"}))
+    {
+        o.type = OrderType::Attack;
+        for (int w : who)
+        {
+            Order per = o;
+            per.monster = arg(1).empty() ? m_sim.nearestMonster(w) : parseMonster(arg(1), w);
+            if (per.monster < 0)
+            {
+                print(LogKind::Warn, m_sim.warriors()[w].name + " : aucune cible correspondante.");
+                continue;
+            }
+            m_sim.order(w, per);
+        }
+        return true;
+    }
+    else if (is(verb, {"escorte", "escorter", "protege", "proteger", "suis", "suivre", "couvre", "couvrir"}))
+    {
+        o.type = OrderType::Escort;
+        o.ally = m_sim.findWarrior(arg(1));
+        if (o.ally < 0)
+        {
+            print(LogKind::Warn, "Usage : <noms> escorte <coéquipier>");
+            return true;
+        }
+    }
+    else if (is(verb, {"defends", "defend", "defendre", "garde", "garder", "tiens", "tenir", "reste"}))
+    {
+        o.type = OrderType::Defend;
+        if (arg(1) == "tour")
+            o.tower = towerNumber(2);
+        else if (parseInt(arg(1)) >= 0 && parseInt(arg(2)) >= 0)
+            o.cell = {parseInt(arg(1)), parseInt(arg(2))};
+        else if (const int ally = m_sim.findWarrior(arg(1)); ally >= 0)
+        {
+            o.type = OrderType::Escort; // défendre quelqu'un = l'escorter
+            o.ally = ally;
+        }
+    }
+    else if (is(verb, {"repli", "replie", "repliez", "recule", "reculez", "retraite", "fuis", "fuyez"}))
+        o.type = OrderType::Retreat;
+    else if (is(verb, {"auto", "libre", "stop", "autonome", "improvise"}))
+        o.type = OrderType::Auto;
+    else if (is(verb, {"pouvoir", "capacite", "power", "special"}))
+    {
+        for (int w : who)
+            m_sim.useAbility(w);
+        return true;
+    }
+    else
+        return false;
+
+    issue(who, o);
+    return true;
+}
+
+void App::execute(const std::string& line)
+{
+    std::vector<std::string> args;
+    for (const auto& w : util::split(line))
+    {
+        std::string f = util::fold(w);
+        std::erase_if(f, [](char c) { return c == ',' || c == '!' || c == '.' || c == ':' || c == '?'; });
+        if (!f.empty())
+            args.push_back(f);
+    }
+    if (args.empty())
+        return;
+    print(LogKind::User, "SC> " + line);
+
+    // --- Ordres : « <noms> <verbe> ... » ou « <verbe> ... » pour la sélection ---
+    std::size_t first = 0;
+    std::vector<int> named;
+    while (first < args.size() &&
+           (m_sim.findWarrior(args[first]) >= 0 || is(args[first], {"tous", "equipe", "et"})))
+        ++first;
+    if (first > 0)
+    {
+        named = parseWarriors(std::vector<std::string>(args.begin(), args.begin() + first), 0, nullptr);
+        if (first == args.size())
+        {
+            select(named);
+            std::string names;
+            for (int w : named)
+                names += (names.empty() ? "" : ", ") + m_sim.warriors()[w].name;
+            print(LogKind::Info, "Sélection : " + names + ".");
+            return;
+        }
+        if (executeOrder(named, args, first))
+            return;
+        print(LogKind::Warn, "Ordre inconnu : « " + args[first] + " ». Tapez « aide ordres ».");
+        return;
+    }
+
+    const std::string& cmd = args[0];
+    auto targetSector = [this](int explicitSector)
+    {
+        if (explicitSector >= 0)
+            return explicitSector;
+        if (const int s = m_sim.defaultSector(); s >= 0)
+            return s;
+        return m_view;
+    };
+
+    if (cmd == "aide" || cmd == "help" || cmd == "?")
+        printHelp(args.size() > 1 ? args[1] : "");
+    else if (cmd == "statut" || cmd == "status" || cmd == "lp")
+        printStatus();
+    else if (cmd == "effacer" || cmd == "clear" || cmd == "cls")
+        m_console.clear();
+    else if (cmd == "quitter" || cmd == "exit" || cmd == "quit")
+        m_quit = true;
+    else if (cmd == "superscan" || cmd == "scan")
+        m_sim.startScan();
+    else if (cmd == "selection" || cmd == "sel")
+    {
+        if (args.size() == 1)
+        {
+            m_selection.clear();
+            print(LogKind::Info, "Sélection effacée.");
+        }
+        else
+            select(parseWarriors(args, 1, nullptr));
+    }
+    else if (cmd == "secteur" || cmd == "voir" || cmd == "territoire")
+    {
+        const int s = args.size() > 1 ? parseSector(args[1]) : -1;
+        if (s < 0)
+            print(LogKind::Warn, "Usage : secteur <foret|montagne|desert|banquise>");
+        else
+        {
+            m_view = s;
+            print(LogKind::Info, std::string("Affichage du territoire : ") + territoryName(static_cast<Territory>(s)) + ".");
+        }
+    }
+    else if (cmd == "transfert")
+    {
+        int sector = -1;
+        const auto list = parseWarriors(args, 1, &sector);
+        if (list.empty())
+            print(LogKind::Warn, "Usage : transfert <aelita|ulrich|yumi|odd|tous> ...");
+        else
+            m_sim.requestTransfer(list, targetSector(sector), false);
+    }
+    else if (cmd == "virtualisation")
+    {
+        const int sector = args.size() > 1 ? parseSector(args[1]) : -1;
+        m_sim.virtualizeReady(targetSector(sector));
+    }
+    else if (cmd == "virtualiser" || cmd == "virt")
+    {
+        int sector = -1;
+        const auto list = parseWarriors(args, 1, &sector);
+        if (list.empty())
+            print(LogKind::Warn, "Usage : virtualiser <noms|tous> [territoire]");
+        else
+        {
+            const int s = targetSector(sector);
+            print(LogKind::Info, std::string("Procédure de virtualisation vers : ") + territoryName(static_cast<Territory>(s)) + ".");
+            m_sim.requestTransfer(list, s, true);
+        }
+    }
+    else if (cmd == "devirtualiser" || cmd == "devirt" || cmd == "materialiser" || cmd == "materialisation")
+    {
+        const auto list = parseWarriors(args, 1, nullptr);
+        if (list.empty())
+            print(LogKind::Warn, "Usage : devirtualiser <noms|tous>");
+        else
+            m_sim.devirtualize(list);
+    }
+    else if (cmd == "code")
+    {
+        if (args.size() < 2 || args[1] != "lyoko")
+            print(LogKind::Warn, "Code inconnu. (Indice : le code de désactivation porte le nom du monde virtuel.)");
+        else
+            m_sim.enterCode();
+    }
+    else if (cmd == "rvlp" || (cmd == "retour" && args.size() > 1))
+        m_sim.returnToPast();
+    else if (cmd == "tours")
+    {
+        const int s = args.size() > 1 ? parseSector(args[1]) : m_view;
+        if (s < 0)
+        {
+            print(LogKind::Warn, "Territoire inconnu.");
+            return;
+        }
+        print(LogKind::Info, std::string("Tours du territoire ") + territoryName(static_cast<Territory>(s)) + " :");
+        const auto& towers = m_sim.sector(s).towers();
+        for (std::size_t i = 0; i < towers.size(); ++i)
+        {
+            std::string st = "neutre";
+            LogKind k = LogKind::Dim;
+            if (towers[i].state == TowerState::Liberee)
+            {
+                st = "désactivée (verte)";
+                k = LogKind::Ok;
+            }
+            else if (towers[i].state == TowerState::Xana && m_sim.attack().located)
+            {
+                st = "ACTIVÉE PAR XANA";
+                k = LogKind::Alert;
+            }
+            print(k, "  Tour n°" + std::to_string(i + 1) + " [" + std::to_string(towers[i].cell.x) + "," +
+                         std::to_string(towers[i].cell.y) + "] : " + st);
+        }
+    }
+    else if (cmd == "monstres")
+    {
+        int n = 0;
+        if (sectorVisible(m_view))
+            for (const auto& m : m_sim.monsters())
+                if (m.sector == m_view)
+                {
+                    ++n;
+                    const Vec2i c = util::cellOf(m.pos);
+                    print(LogKind::Xana, "  #" + std::to_string(m.id) + " " + monsterSpec(m.type).name + " — " +
+                                             std::to_string(static_cast<int>(std::ceil(m.hp))) + " PV [" +
+                                             std::to_string(c.x) + "," + std::to_string(c.y) + "]");
+                }
+        print(n ? LogKind::Info : LogKind::Dim, n ? std::to_string(n) + " monstre(s) sur le territoire."
+                                                  : "Aucun monstre détecté sur le territoire affiché.");
+    }
+    else if (cmd == "pause")
+    {
+        m_paused = !m_paused;
+        print(LogKind::Info, m_paused ? "Simulation en pause." : "Simulation relancée.");
+    }
+    else if (cmd == "vitesse")
+    {
+        const int v = args.size() > 1 ? parseInt(args[1]) : 0;
+        if (v < 1 || v > 4)
+            print(LogKind::Warn, "Usage : vitesse <1-4>");
+        else
+        {
+            m_speed = static_cast<float>(v);
+            print(LogKind::Info, "Vitesse de simulation : x" + std::to_string(v) + ".");
+        }
+    }
+    else if (cmd == "xana")
+    {
+        const int s = args.size() > 1 ? parseSector(args[1]) : m_sim.rng().range(0, 3);
+        if (s < 0)
+            print(LogKind::Warn, "Usage : xana [territoire]  (déclenche une attaque, mode test)");
+        else
+            m_sim.forceAttack(s);
+    }
+    else if (!m_selection.empty() && executeOrder(m_selection, args, 0))
+        return; // verbe d'ordre appliqué à la sélection
+    else
+        print(LogKind::Warn, "Commande inconnue : « " + args[0] + " ». Tapez « aide ».");
+}
+
+void App::printHelp(const std::string& topic)
+{
+    if (topic == "ordres" || topic == "ordre" || topic == "jeu")
+    {
+        const char* lines[] = {
+            "Diriger l'équipe (sur Lyoko) — « <noms> <ordre> » ou « <ordre> » pour la sélection :",
+            "  <noms>                          sélectionne (ex. « ulrich yumi », « tous »)",
+            "  va <x> <y> | va tour <n>        déplacement vers une case ou une tour",
+            "  va arrivee | repli              repli vers le point d'arrivée, sans combattre",
+            "  attaque [#id | type]            attaque un monstre (le plus proche par défaut)",
+            "  escorte <nom>                   suit et protège un coéquipier",
+            "  defends [tour <n> | <x> <y>]    tient et défend une position",
+            "  auto                            rend l'initiative (comportement autonome)",
+            "  pouvoir                         capacité : Supersprint, Télékinésie, Bouclier, Ailes",
+            "Souris : clic gauche = sélection (Maj : ajout), clic droit = ordre contextuel",
+            "  (monstre → attaque, tour → y aller, coéquipier → escorte, sol → déplacement ;",
+            "   Maj+clic droit = défendre). Ctrl+1..4 / Ctrl+A : sélection, F5 : capacité, Échap.",
+        };
+        for (const char* l : lines)
+            print(l[0] == ' ' ? LogKind::Info : LogKind::Ok, l);
+        return;
+    }
+    const char* lines[] = {
+        "Commandes du SuperCalculateur (accents facultatifs, Tab pour compléter) :",
+        "  superscan                       recherche les tours activées",
+        "  virtualiser <noms|tous> [terr.] transfert + scanner + virtualisation",
+        "  transfert <noms|tous>           place les Lyokoguerriers dans les scanners",
+        "  virtualisation [territoire]     virtualise ceux qui sont dans les scanners",
+        "  devirtualiser <noms|tous>       rematérialise sur Terre",
+        "  code lyoko                      Aelita désactive la tour où elle se trouve",
+        "  rvlp                            retour vers le passé (après désactivation)",
+        "  secteur <territoire>            change le territoire affiché (ou F1-F4, clic)",
+        "  tours [territoire] | monstres   état des tours / monstres détectés (avec #id)",
+        "  statut                          points de vie, ordres et capacités",
+        "  pause | vitesse <1-4> | effacer | quitter | xana [territoire] (test)",
+        "Tapez « aide ordres » pour diriger l'équipe sur Lyoko.",
+    };
+    for (const char* l : lines)
+        print(l[0] == ' ' ? LogKind::Info : LogKind::Ok, l);
+}
+
+void App::printStatus()
+{
+    for (const auto& w : m_sim.warriors())
+    {
+        std::string s = "  " + w.name + " : " + wstateName(w.state);
+        if (w.state == WState::Lyoko)
+        {
+            const Vec2i c = util::cellOf(w.pos);
+            s += std::string(" (") + territoryName(static_cast<Territory>(w.sector)) + " " + std::to_string(c.x) +
+                 "," + std::to_string(c.y) + ") — " + std::to_string(static_cast<int>(w.lp)) + " PV — " + orderLabel(w) +
+                 (w.inTower ? " — dans la tour" : "");
+            s += std::string(" — ") + abilityName(w.ability) +
+                 (w.abilityCd > 0.f ? " " + std::to_string(static_cast<int>(std::ceil(w.abilityCd))) + " s" : " prêt");
+        }
+        print(w.state == WState::Lyoko ? LogKind::Ok : LogKind::Info, s);
+    }
+    const Attack& a = m_sim.attack();
+    if (!a.active)
+        print(LogKind::Ok, "  Aucune activité de XANA en cours.");
+    else if (!a.located)
+        print(LogKind::Xana, "  Tour activée non localisée — danger " + std::to_string(static_cast<int>(a.danger)) + " %.");
+    else
+        print(LogKind::Xana, std::string("  Tour activée : ") + territoryName(static_cast<Territory>(a.sector)) +
+                                 " n°" + std::to_string(a.tower + 1) + " — danger " +
+                                 std::to_string(static_cast<int>(a.danger)) + " %.");
+}
+
+std::string App::orderLabel(const Warrior& w) const
+{
+    const Order& o = w.order;
+    switch (o.type)
+    {
+        case OrderType::Auto: return "Autonome";
+        case OrderType::Move: return "Va en " + std::to_string(o.cell.x) + "," + std::to_string(o.cell.y);
+        case OrderType::Tower: return "Vers la tour n°" + std::to_string(o.tower + 1);
+        case OrderType::Attack:
+            if (const Monster* m = m_sim.monster(o.monster))
+                return std::string("Attaque ") + monsterSpec(m->type).name + " #" + std::to_string(m->id);
+            return "Attaque";
+        case OrderType::Escort: return "Escorte " + m_sim.warriors()[o.ally].name;
+        case OrderType::Defend:
+            if (o.tower >= 0)
+                return "Défend la tour n°" + std::to_string(o.tower + 1);
+            return "Défend " + std::to_string(o.cell.x) + "," + std::to_string(o.cell.y);
+        case OrderType::Retreat: return "Repli";
+    }
+    return "?";
+}
+
+// ---------------------------------------------------------------------------
+// Rendu
+// ---------------------------------------------------------------------------
+
+sf::Text App::text(const std::string& s, unsigned size, sf::Color c, sf::Vector2f pos, bool bold) const
+{
+    sf::Text t(bold ? m_fontBold : m_font, gfx::u8(s), size);
+    t.setFillColor(c);
+    t.setPosition(pos);
+    return t;
+}
+
+bool App::sectorVisible(int s) const
+{
+    // Les monstres n'apparaissent qu'une fois la tour localisée, ou si un Lyokoguerrier est sur place.
+    if (m_sim.attack().active && m_sim.attack().located && m_sim.attack().sector == s)
+        return true;
+    for (const auto& w : m_sim.warriors())
+        if (w.state == WState::Lyoko && w.sector == s)
+            return true;
+    return false;
+}
+
+void App::drawPanel(sf::RenderTarget& t, sf::FloatRect r, const std::string& title, sf::Color edge) const
+{
+    const float c = 14.f; // coins biseautés
+    const auto [x, y] = r.position;
+    const auto [w, h] = r.size;
+    sf::ConvexShape s(6);
+    s.setPoint(0, {x + c, y});
+    s.setPoint(1, {x + w, y});
+    s.setPoint(2, {x + w, y + h - c});
+    s.setPoint(3, {x + w - c, y + h});
+    s.setPoint(4, {x, y + h});
+    s.setPoint(5, {x, y + c});
+    s.setFillColor(theme::Panel);
+    s.setOutlineThickness(1.5f);
+    s.setOutlineColor(alpha(edge, 0.7f));
+    t.draw(s);
+
+    sf::RectangleShape band({w - c - 8.f, 22.f});
+    band.setPosition({x + c, y + 3.f});
+    band.setFillColor(alpha(edge, 0.12f));
+    t.draw(band);
+    sf::Text title_ = text(title, 13, edge, {x + c + 6.f, y + 6.f}, true);
+    title_.setLetterSpacing(1.6f);
+    t.draw(title_);
+    for (int i = 0; i < 5; ++i)
+    {
+        sf::RectangleShape tick({6.f, 3.f});
+        tick.setPosition({x + w - 16.f - i * 9.f, y + 12.f});
+        tick.setFillColor(alpha(edge, 0.25f + 0.15f * i));
+        t.draw(tick);
+    }
+}
+
+void App::drawBar(sf::RenderTarget& t, sf::FloatRect r, float ratio, sf::Color c, int segments) const
+{
+    ratio = std::clamp(ratio, 0.f, 1.f);
+    sf::RectangleShape back(r.size);
+    back.setPosition(r.position);
+    back.setFillColor(alpha(c, 0.12f));
+    back.setOutlineThickness(1.f);
+    back.setOutlineColor(alpha(c, 0.4f));
+    t.draw(back);
+    if (segments <= 0)
+    {
+        sf::RectangleShape fill({r.size.x * ratio, r.size.y});
+        fill.setPosition(r.position);
+        fill.setFillColor(c);
+        t.draw(fill);
+        return;
+    }
+    const float gap = 2.f;
+    const float sw = (r.size.x - gap * (segments - 1)) / segments;
+    for (int i = 0; i < segments; ++i)
+    {
+        const float on = std::clamp(ratio * segments - i, 0.f, 1.f);
+        if (on <= 0.f)
+            break;
+        sf::RectangleShape seg({sw * on, r.size.y - 4.f});
+        seg.setPosition({r.position.x + i * (sw + gap), r.position.y + 2.f});
+        seg.setFillColor(c);
+        t.draw(seg);
+    }
+}
+
+void App::render(sf::RenderTarget& t)
+{
+    sf::Sprite bg(m_background);
+    t.draw(bg);
+    drawHeader(t);
+    drawOverview(t);
+    drawThreat(t);
+    drawMap(t);
+    drawWarriors(t);
+
+    const sf::FloatRect consoleRect({10.f, 652.f}, {1580.f, 238.f});
+    drawPanel(t, consoleRect, "TERMINAL DE COMMANDE", theme::Cyan);
+    m_console.draw(t, m_font, {{consoleRect.position.x + 6.f, consoleRect.position.y + 30.f},
+                               {consoleRect.size.x - 12.f, consoleRect.size.y - 36.f}},
+                   m_realTime);
+    drawOverlay(t);
+}
+
+void App::drawHeader(sf::RenderTarget& t)
+{
+    sf::RectangleShape bar({LogicalW, 40.f});
+    bar.setFillColor({6, 18, 38, 230});
+    t.draw(bar);
+    sf::RectangleShape line({LogicalW, 2.f});
+    line.setPosition({0.f, 40.f});
+    line.setFillColor(alpha(theme::Cyan, 0.6f));
+    t.draw(line);
+
+    sf::Text title = text("SUPERCALCULATEUR  //  INTERFACE DE CONTRÔLE DE LYOKO", 18, theme::Cyan, {16.f, 9.f}, true);
+    title.setLetterSpacing(1.5f);
+    t.draw(title);
+
+    t.draw(text("T+ " + clockText(m_sim.time()), 18, theme::White, {760.f, 9.f}, true));
+    const std::string speed = m_paused ? "PAUSE" : "VITESSE x" + std::to_string(static_cast<int>(m_speed));
+    t.draw(text(speed, 14, m_paused ? theme::Orange : theme::Dim, {930.f, 12.f}));
+
+    // Sélection courante.
+    float sx = 1060.f;
+    if (!m_selection.empty())
+    {
+        t.draw(text("SÉL.", 12, theme::Dim, {sx, 13.f}));
+        sx += 38.f;
+        for (int w : m_selection)
+        {
+            const Warrior& war = m_sim.warriors()[w];
+            t.draw(text(war.name, 13, gfx::toSf(war.color), {sx, 12.f}, true));
+            sx += 12.f + war.name.size() * 8.f;
+        }
+    }
+
+    const Attack& a = m_sim.attack();
+    if (a.active && std::fmod(m_realTime, 1.f) < 0.65f)
+        t.draw(text("ALERTE : TOUR ACTIVÉE", 16, theme::Red, {1370.f, 11.f}, true));
+    else if (!a.active)
+        t.draw(text("LYOKO : STABLE", 16, theme::Green, {1430.f, 11.f}, true));
+}
+
+void App::drawOverview(sf::RenderTarget& t)
+{
+    const sf::FloatRect panel({10.f, 50.f}, {320.f, 384.f});
+    drawPanel(t, panel, "VUE GÉNÉRALE DE LYOKO", theme::Cyan);
+
+    const sf::Vector2f core{170.f, 250.f};
+    const sf::Vector2f thumb{130.f, 81.f};
+    const sf::Vector2f pos[4] = {{core.x - thumb.x / 2.f, 88.f},
+                                 {20.f, core.y - thumb.y / 2.f},
+                                 {320.f - thumb.x, core.y - thumb.y / 2.f},
+                                 {core.x - thumb.x / 2.f, 328.f}};
+
+    for (int i = 0; i < 4; ++i)
+    {
+        const sf::Vector2f c = pos[i] + thumb / 2.f;
+        thickLine(t, core, c, 2.f, alpha(theme::Cyan, 0.25f));
+        const float k = std::fmod(m_realTime * 0.6f + i * 0.25f, 1.f);
+        disc(t, core + (c - core) * k, 2.5f, alpha(theme::Cyan, 0.8f));
+    }
+    const float pulse = 0.5f + 0.5f * std::sin(m_realTime * 2.f);
+    for (int i = 3; i >= 1; --i)
+        disc(t, core, 6.f + i * 5.f + pulse * 2.f, alpha(theme::Cyan, 0.06f * (4 - i)));
+    disc(t, core, 8.f, mix(theme::Cyan, theme::White, pulse));
+    ring(t, core, 16.f + pulse * 3.f, 1.f, alpha(theme::White, 0.5f));
+
+    const Attack& a = m_sim.attack();
+    for (int i = 0; i < TerritoryCount; ++i)
+    {
+        m_thumbRects[i] = sf::FloatRect(pos[i], thumb);
+        sf::RectangleShape sea(thumb);
+        sea.setPosition(pos[i]);
+        sea.setFillColor(theme::Sea);
+        t.draw(sea);
+        sf::Sprite s(m_sectorTex[i]);
+        s.setPosition(pos[i]);
+        s.setScale({thumb.x / m_sectorTex[i].getSize().x, thumb.y / m_sectorTex[i].getSize().y});
+        t.draw(s);
+
+        for (const auto& w : m_sim.warriors())
+            if (w.state == WState::Lyoko && w.sector == i)
+                disc(t, pos[i] + sf::Vector2f{w.pos.x / Sector::W * thumb.x, w.pos.y / Sector::H * thumb.y}, 2.5f,
+                     gfx::toSf(w.color));
+
+        const ScanState& sc = m_sim.scan();
+        if (sc.running && sc.currentSector() == i)
+        {
+            const float f = sc.progress * 4.f - i;
+            sf::RectangleShape sweep({3.f, thumb.y});
+            sweep.setPosition({pos[i].x + f * thumb.x, pos[i].y});
+            sweep.setFillColor(theme::White);
+            t.draw(sweep);
+            sf::RectangleShape tint({f * thumb.x, thumb.y});
+            tint.setPosition(pos[i]);
+            tint.setFillColor(alpha(theme::Cyan, 0.18f));
+            t.draw(tint);
+        }
+
+        const sf::Color accent = gfx::toSf(territoryAccent(static_cast<Territory>(i)));
+        sf::Color edge = alpha(accent, 0.6f);
+        float thick = 1.f;
+        if (i == m_view)
+        {
+            edge = theme::White;
+            thick = 2.f;
+        }
+        if (a.active && a.located && a.sector == i && std::fmod(m_realTime, 0.8f) < 0.5f)
+        {
+            edge = theme::Red;
+            thick = 3.f;
+        }
+        sf::RectangleShape frame(thumb);
+        frame.setPosition(pos[i]);
+        frame.setFillColor(sf::Color::Transparent);
+        frame.setOutlineThickness(thick);
+        frame.setOutlineColor(edge);
+        t.draw(frame);
+
+        t.draw(text(territoryName(static_cast<Territory>(i)), 12, accent, {pos[i].x, pos[i].y + thumb.y + 2.f}));
+        t.draw(text("F" + std::to_string(i + 1), 11, theme::Dim, {pos[i].x + thumb.x - 18.f, pos[i].y + thumb.y + 2.f}));
+    }
+}
+
+void App::drawThreat(sf::RenderTarget& t)
+{
+    const sf::FloatRect panel({10.f, 442.f}, {320.f, 200.f});
+    const Attack& a = m_sim.attack();
+    drawPanel(t, panel, "SURVEILLANCE XANA", a.active ? theme::Red : theme::Cyan);
+    float y = panel.position.y + 32.f;
+    const float x = panel.position.x + 12.f;
+
+    if (!a.active)
+        t.draw(text("Aucune tour activée.", 14, theme::Green, {x, y}));
+    else if (!a.located)
+        t.draw(text("Tour activée : position inconnue", 14, theme::Orange, {x, y}));
+    else
+        t.draw(text(std::string("Tour n°") + std::to_string(a.tower + 1) + " - " +
+                        territoryName(static_cast<Territory>(a.sector)),
+                    14, theme::Red, {x, y}, true));
+    y += 22.f;
+
+    t.draw(text("Monde réel", 12, theme::Dim, {x, y}));
+    t.draw(text(std::to_string(static_cast<int>(a.active ? a.danger : 0.f)) + " %", 12, theme::Dim, {x + 260.f, y}));
+    y += 16.f;
+    drawBar(t, {{x, y}, {296.f, 14.f}}, a.active ? a.danger / 100.f : 0.f, mix(theme::Orange, theme::Red, a.danger / 100.f),
+            20);
+    y += 20.f;
+    if (a.active)
+    {
+        const std::string& desc = a.realWorld;
+        const std::size_t cut = desc.size() > 40 ? desc.rfind(' ', 40) : std::string::npos;
+        t.draw(text(cut == std::string::npos ? desc : desc.substr(0, cut), 11, alpha(theme::White, 0.8f), {x, y}));
+        if (cut != std::string::npos)
+            t.draw(text(desc.substr(cut + 1), 11, alpha(theme::White, 0.8f), {x, y + 13.f}));
+    }
+    y += 32.f;
+
+    const ScanState& sc = m_sim.scan();
+    t.draw(text(sc.running ? "Superscan en cours..." : "Superscan : prêt", 12, sc.running ? theme::Cyan : theme::Dim, {x, y}));
+    y += 16.f;
+    for (int i = 0; i < 4; ++i)
+    {
+        const float f = std::clamp(sc.progress * 4.f - i, 0.f, 1.f);
+        drawBar(t, {{x + i * 75.f, y}, {70.f, 10.f}}, sc.running || sc.progress >= 1.f ? f : 0.f,
+                gfx::toSf(territoryAccent(static_cast<Territory>(i))));
+    }
+    y += 20.f;
+    t.draw(text("Attaques déjouées : " + std::to_string(m_sim.attacksFoiled()), 12, theme::Dim, {x, y}));
+    t.draw(text("RVLP : " + std::to_string(m_sim.returnsToPast()), 12, theme::Dim, {x + 210.f, y}));
+}
+
+void App::drawMonster(sf::RenderTarget& t, const Monster& m, sf::Vector2f p) const
+{
+    // Glyphes géométriques originaux : un par famille de monstre.
+    const float bob = std::sin(m.phase * 4.f) * 1.2f;
+    sf::ConvexShape body;
+    float r = 7.f;
+    switch (m.type)
+    {
+        case MonsterType::Kankrelat: body = polygon(3, r = 6.f, -Pi / 2.f); break;
+        case MonsterType::Blok: body = polygon(4, r = 7.5f, Pi / 4.f); break;
+        case MonsterType::Krabe:
+            body = polygon(4, r = 9.f);
+            body.setScale({1.4f, 0.8f});
+            break;
+        case MonsterType::Frelion:
+        {
+            body = sf::ConvexShape(8);
+            for (int i = 0; i < 8; ++i)
+            {
+                const float a = i * Pi / 4.f + m.phase;
+                const float rr = (i % 2) ? 3.f : 8.f;
+                body.setPoint(i, {std::cos(a) * rr, std::sin(a) * rr});
+            }
+            r = 8.f;
+            p.y += bob * 2.f;
+            break;
+        }
+        case MonsterType::Megatank: body = polygon(16, r = 10.f); break;
+        case MonsterType::Tarentule: body = polygon(6, r = 9.f, m.phase * 0.5f); break;
+    }
+    disc(t, p, r + 6.f, {255, 40, 40, 40});
+    body.setPosition(p);
+    body.setFillColor(m.hitFlash > 0.f ? mix({40, 10, 15}, sf::Color::White, m.hitFlash) : sf::Color{40, 10, 15});
+    body.setOutlineThickness(1.8f);
+    body.setOutlineColor({255, 70, 70});
+    t.draw(body);
+    if (m.type == MonsterType::Megatank)
+        ring(t, p, 5.f, 1.5f, {255, 150, 150});
+    disc(t, p, 2.2f + 0.6f * std::sin(m.phase * 6.f), {255, 220, 220});
+
+    // Étourdi : petites étincelles qui tournent.
+    if (m.stun > 0.f)
+        for (int i = 0; i < 3; ++i)
+        {
+            const float a = m_realTime * 6.f + i * 2.f * Pi / 3.f;
+            disc(t, p + sf::Vector2f{std::cos(a) * (r + 5.f), std::sin(a) * 4.f - r - 4.f}, 1.8f, theme::Cyan);
+        }
+
+    const float ratio = m.hp / monsterSpec(m.type).hp;
+    if (ratio < 1.f)
+        drawBar(t, {{p.x - 10.f, p.y - r - 9.f}, {20.f, 3.f}}, ratio, theme::Red);
+}
+
+void App::drawMap(sf::RenderTarget& t)
+{
+    const int si = m_view;
+    const Sector& sector = m_sim.sector(si);
+    const sf::Color accent = gfx::toSf(territoryAccent(static_cast<Territory>(si)));
+    const sf::FloatRect panel({340.f, 50.f}, {880.f, 592.f});
+    drawPanel(t, panel, std::string("TERRITOIRE : ") + territoryName(static_cast<Territory>(si)), accent);
+
+    const sf::Vector2f size{float(Sector::W * SectorCellPx), float(Sector::H * SectorCellPx)};
+    m_mapRect = {MapOrigin, size};
+
+    // Mer numérique animée.
+    sf::RectangleShape sea(size);
+    sea.setPosition(MapOrigin);
+    sea.setFillColor(theme::Sea);
+    t.draw(sea);
+    sf::VertexArray waves(sf::PrimitiveType::Lines);
+    for (float y = 0.f; y < size.y; y += 6.f)
+    {
+        const float a = 0.05f + 0.05f * std::sin(y * 0.05f + m_realTime * 1.5f);
+        const float off = std::fmod(m_realTime * 30.f + y * 3.f, 60.f);
+        for (float x = -off; x < size.x; x += 60.f)
+        {
+            const float x0 = std::max(0.f, x), x1 = std::min(size.x, x + 34.f);
+            if (x1 <= x0)
+                continue;
+            waves.append({MapOrigin + sf::Vector2f{x0, y}, alpha({80, 170, 255}, a)});
+            waves.append({MapOrigin + sf::Vector2f{x1, y}, alpha({80, 170, 255}, a)});
+        }
+    }
+    t.draw(waves);
+
+    sf::Sprite terrain(m_sectorTex[si]);
+    terrain.setPosition(MapOrigin);
+    t.draw(terrain);
+
+    // Grille holographique + graduations tous les 8 cases (pour les ordres « va x y »).
+    sf::VertexArray grid(sf::PrimitiveType::Lines);
+    const sf::Color gc = alpha(theme::Cyan, 0.07f);
+    for (int x = 0; x <= Sector::W; x += 4)
+    {
+        grid.append({MapOrigin + sf::Vector2f{x * Cell, 0.f}, gc});
+        grid.append({MapOrigin + sf::Vector2f{x * Cell, size.y}, gc});
+    }
+    for (int y = 0; y <= Sector::H; y += 4)
+    {
+        grid.append({MapOrigin + sf::Vector2f{0.f, y * Cell}, gc});
+        grid.append({MapOrigin + sf::Vector2f{size.x, y * Cell}, gc});
+    }
+    t.draw(grid);
+    for (int x = 0; x < Sector::W; x += 8)
+        t.draw(text(std::to_string(x), 9, alpha(theme::Cyan, 0.45f), MapOrigin + sf::Vector2f{x * Cell + 2.f, 1.f}));
+    for (int y = 8; y < Sector::H; y += 8)
+        t.draw(text(std::to_string(y), 9, alpha(theme::Cyan, 0.45f), MapOrigin + sf::Vector2f{2.f, y * Cell + 1.f}));
+
+    const Attack& a = m_sim.attack();
+
+    // Point d'arrivée des virtualisations.
+    const sf::Vector2f arrival = toScreen(util::center(sector.arrival()));
+    ring(t, arrival, 7.f, 1.f, alpha(theme::White, 0.35f));
+    for (const auto& w : m_sim.warriors())
+        if (w.state == WState::Virtualisation && w.targetSector == si)
+        {
+            const float k = std::fmod(m_realTime * 2.f, 1.f);
+            ring(t, arrival, 30.f * (1.f - k) + 4.f, 2.f, gfx::toSf(w.color, static_cast<std::uint8_t>(255 * k)));
+            disc(t, arrival, 6.f, gfx::toSf(w.color, 150));
+        }
+
+    // Tours.
+    for (std::size_t i = 0; i < sector.towers().size(); ++i)
+    {
+        const Tower& tw = sector.towers()[i];
+        const sf::Vector2f p = toScreen(util::center(tw.cell));
+        sf::Color c = {200, 235, 255};
+        const bool xanaVisible = tw.state == TowerState::Xana && a.located;
+        if (xanaVisible)
+            c = theme::Red;
+        else if (tw.state == TowerState::Liberee)
+            c = theme::Green;
+
+        if (xanaVisible || tw.state == TowerState::Liberee)
+            for (int k = 0; k < 3; ++k)
+            {
+                const float f = std::fmod(m_realTime * 0.7f + k / 3.f, 1.f);
+                ring(t, p, 10.f + f * 34.f, 2.f, alpha(c, 1.f - f));
+            }
+        disc(t, p, 14.f, alpha(c, 0.15f));
+        auto base = polygon(8, 9.f, Pi / 8.f);
+        base.setPosition(p);
+        base.setFillColor({14, 22, 34});
+        base.setOutlineThickness(2.f);
+        base.setOutlineColor(c);
+        t.draw(base);
+        disc(t, p, 3.5f, c);
+        t.draw(text(std::to_string(i + 1), 11, alpha(c, 0.9f), p + sf::Vector2f{10.f, -18.f}));
+    }
+
+    drawOrders(t, si);
+
+    // Tirs et explosions.
+    for (const auto& b : m_sim.beams())
+        if (b.sector == si)
+            thickLine(t, toScreen(b.from), toScreen(b.to), 2.5f,
+                      gfx::toSf(b.color, static_cast<std::uint8_t>(255 * b.ttl / b.life)));
+    for (const auto& b : m_sim.bursts())
+        if (b.sector == si)
+        {
+            const float k = 1.f - b.ttl / b.life;
+            ring(t, toScreen(b.at), 4.f + k * 22.f, 2.f, gfx::toSf(b.color, static_cast<std::uint8_t>(255 * (1.f - k))));
+        }
+
+    // Monstres (visibles uniquement si le territoire est surveillé).
+    const bool visible = sectorVisible(si);
+    if (visible)
+        for (const auto& m : m_sim.monsters())
+            if (m.sector == si)
+                drawMonster(t, m, toScreen(m.pos));
+
+    // Lyokoguerriers : marqueurs en losange avec initiale.
+    for (std::size_t i = 0; i < m_sim.warriors().size(); ++i)
+    {
+        const Warrior& w = m_sim.warriors()[i];
+        if (w.state != WState::Lyoko || w.sector != si)
+            continue;
+        const sf::Vector2f p = toScreen(w.pos);
+        const sf::Color col = gfx::toSf(w.color);
+        const bool active = w.abilityTime > 0.f;
+
+        if (isSelected(static_cast<int>(i)))
+            dashedRing(t, p, 17.f, 2.f, theme::White, m_realTime * 1.5f);
+        disc(t, p, 13.f, alpha(col, 0.18f));
+        if (active && w.ability == Ability::Bouclier)
+        {
+            disc(t, p, 15.f, alpha(theme::Cyan, 0.25f));
+            ring(t, p, 15.f, 2.f, alpha(theme::Cyan, 0.8f));
+        }
+        if (active && w.ability == Ability::Ailes)
+            for (float side : {-1.f, 1.f})
+            {
+                sf::ConvexShape wing(3);
+                const float flap = 3.f * std::sin(m_realTime * 12.f);
+                wing.setPoint(0, p + sf::Vector2f{side * 6.f, 0.f});
+                wing.setPoint(1, p + sf::Vector2f{side * 22.f, -10.f + flap});
+                wing.setPoint(2, p + sf::Vector2f{side * 16.f, 6.f});
+                wing.setFillColor(alpha(col, 0.6f));
+                t.draw(wing);
+            }
+        if (active && w.ability == Ability::Supersprint)
+            for (int k = 1; k <= 3; ++k)
+                disc(t, p - sf::Vector2f{0.f, 0.f} + sf::Vector2f{std::sin(m_realTime * 20.f + k) * 2.f, 0.f}, 13.f + k * 3.f,
+                     alpha(col, 0.08f));
+
+        auto mark = polygon(4, 9.f, -Pi / 2.f);
+        mark.setPosition(p);
+        mark.setFillColor(w.hitFlash > 0.f ? mix(col, sf::Color::White, w.hitFlash) : col);
+        mark.setOutlineThickness(1.5f);
+        mark.setOutlineColor(theme::White);
+        t.draw(mark);
+        sf::Text init = text(w.name.substr(0, 1), 11, {10, 10, 20}, {}, true);
+        const auto b = init.getLocalBounds();
+        init.setOrigin(b.position + b.size / 2.f);
+        init.setPosition(p);
+        t.draw(init);
+        drawBar(t, {{p.x - 12.f, p.y - 17.f}, {24.f, 4.f}}, w.lp / 100.f, mix(theme::Red, theme::Green, w.lp / 100.f));
+        if (w.inTower)
+        {
+            ring(t, p, 16.f + 2.f * std::sin(m_realTime * 5.f), 2.f, theme::Green);
+            if (a.codeEntering)
+            {
+                const std::string code = "LYOKO";
+                const std::size_t n = std::min<std::size_t>(code.size(), static_cast<std::size_t>(a.codeTimer / 0.5f) + 1);
+                sf::Text ct = text("CODE : " + code.substr(0, n), 16, theme::Green, p + sf::Vector2f{20.f, -12.f}, true);
+                sf::RectangleShape back(ct.getLocalBounds().size + sf::Vector2f{10.f, 8.f});
+                back.setPosition(ct.getPosition() + ct.getLocalBounds().position - sf::Vector2f{5.f, 4.f});
+                back.setFillColor({0, 20, 10, 200});
+                t.draw(back);
+                t.draw(ct);
+            }
+        }
+    }
+
+    drawBubbles(t, si);
+
+    // Balayage du superscan sur la carte.
+    const ScanState& sc = m_sim.scan();
+    if (sc.running && sc.currentSector() == si)
+    {
+        const float f = sc.progress * 4.f - si;
+        sf::RectangleShape tint({f * size.x, size.y});
+        tint.setPosition(MapOrigin);
+        tint.setFillColor(alpha(theme::Cyan, 0.08f));
+        t.draw(tint);
+        thickLine(t, MapOrigin + sf::Vector2f{f * size.x, 0.f}, MapOrigin + sf::Vector2f{f * size.x, size.y}, 3.f,
+                  theme::White);
+        t.draw(text("SUPERSCAN", 14, theme::White, MapOrigin + sf::Vector2f{f * size.x + 6.f, 6.f}, true));
+    }
+
+    // Survol : case, et infobulle sur un monstre.
+    if (m_hover)
+    {
+        const Vec2i c = util::cellOf(*m_hover);
+        sf::RectangleShape h({Cell, Cell});
+        h.setPosition(toScreen({float(c.x), float(c.y)}));
+        h.setFillColor(sf::Color::Transparent);
+        h.setOutlineThickness(1.f);
+        h.setOutlineColor(alpha(theme::White, 0.7f));
+        t.draw(h);
+        std::string info = "x " + std::to_string(c.x) + "  y " + std::to_string(c.y);
+        if (!sector.walkable(c))
+            info += "  (vide)";
+        if (visible)
+            for (const auto& m : m_sim.monsters())
+                if (m.sector == si && util::dist(m.pos, *m_hover) < 1.5f)
+                    info += "  #" + std::to_string(m.id) + " " + monsterSpec(m.type).name + " " +
+                            std::to_string(static_cast<int>(std::ceil(m.hp))) + " PV";
+        t.draw(text(info, 12, theme::White, {panel.position.x + 420.f, panel.position.y + 7.f}));
+    }
+
+    t.draw(text("Clic gauche : sélection   Clic droit : ordre (Maj : défendre)   Ctrl+1-4 : équipier   F5 : capacité",
+                11, theme::Dim, {MapOrigin.x, MapOrigin.y + size.y + 4.f}));
+}
+
+void App::drawOrders(sf::RenderTarget& t, int si)
+{
+    // Itinéraires, destinations et cibles de chaque Lyokoguerrier.
+    for (std::size_t i = 0; i < m_sim.warriors().size(); ++i)
+    {
+        const Warrior& w = m_sim.warriors()[i];
+        if (w.state != WState::Lyoko || w.sector != si || w.inTower)
+            continue;
+        const sf::Color col = gfx::toSf(w.color);
+        const bool sel = isSelected(static_cast<int>(i));
+        const float a = sel ? 0.9f : 0.45f;
+        const sf::Vector2f p = toScreen(w.pos);
+
+        // Itinéraire en pointillés lumineux qui défilent.
+        if (!w.path.empty())
+        {
+            sf::Vector2f prev = p;
+            float travelled = 0.f;
+            for (const auto& c : w.path)
+            {
+                const sf::Vector2f q = toScreen(util::center(c));
+                dashedLine(t, prev, q, sel ? 2.f : 1.5f, alpha(col, a), 5.f, travelled - m_realTime * 20.f);
+                travelled += (q - prev).length();
+                prev = q;
+            }
+        }
+
+        const Order& o = w.order;
+        switch (o.type)
+        {
+            case OrderType::Move:
+            {
+                const sf::Vector2f d = toScreen(util::center(o.cell));
+                thickLine(t, d + sf::Vector2f{-6.f, -6.f}, d + sf::Vector2f{6.f, 6.f}, 2.5f, alpha(col, a));
+                thickLine(t, d + sf::Vector2f{-6.f, 6.f}, d + sf::Vector2f{6.f, -6.f}, 2.5f, alpha(col, a));
+                break;
+            }
+            case OrderType::Tower:
+                dashedRing(t, toScreen(util::center(m_sim.sector(si).towers()[o.tower].cell)), 20.f, 2.f, alpha(col, a),
+                           -m_realTime);
+                break;
+            case OrderType::Escort:
+            {
+                const Warrior& ally = m_sim.warriors()[o.ally];
+                dashedLine(t, p, toScreen(ally.pos), 1.5f, alpha(col, a * 0.8f), 3.f, 0.f);
+                dashedRing(t, toScreen(ally.pos), 22.f, 1.5f, alpha(col, a), m_realTime * 0.8f, 6);
+                break;
+            }
+            case OrderType::Defend:
+            {
+                const sf::Vector2f d = toScreen(util::center(o.cell));
+                ring(t, d, 8.f * Cell, 1.f, alpha(col, a * 0.35f));
+                auto shield = polygon(6, 6.f, Pi / 6.f);
+                shield.setPosition(d);
+                shield.setFillColor(alpha(col, a * 0.5f));
+                shield.setOutlineThickness(1.5f);
+                shield.setOutlineColor(alpha(col, a));
+                t.draw(shield);
+                break;
+            }
+            case OrderType::Retreat:
+                dashedRing(t, toScreen(util::center(m_sim.sector(si).arrival())), 12.f, 2.f, alpha(col, a), m_realTime * 2.f);
+                break;
+            default: break;
+        }
+
+        // Cible engagée : réticule.
+        const int target = o.type == OrderType::Attack ? o.monster : w.engaged;
+        if (const Monster* m = m_sim.monster(target); m && m->sector == si && sectorVisible(si))
+        {
+            const sf::Vector2f mp = toScreen(m->pos);
+            dashedLine(t, p, mp, 1.5f, alpha(col, a * 0.7f), 4.f, m_realTime * 30.f);
+            dashedRing(t, mp, 15.f, 2.f, alpha(col, a), m_realTime * 3.f, 4);
+        }
+    }
+
+    // Visées des monstres (fines lignes rouges).
+    if (sectorVisible(si))
+        for (const auto& m : m_sim.monsters())
+            if (m.sector == si && m.target >= 0)
+            {
+                const Warrior& w = m_sim.warriors()[m.target];
+                if (util::dist(w.pos, m.pos) <= monsterSpec(m.type).range * 1.2f)
+                    dashedLine(t, toScreen(m.pos), toScreen(w.pos), 1.f, {255, 60, 60, 90}, 3.f, 0.f);
+            }
+}
+
+void App::drawBubbles(sf::RenderTarget& t, int si)
+{
+    std::vector<sf::FloatRect> placed; // bulles déjà posées : on empile pour éviter les chevauchements
+    for (const auto& w : m_sim.warriors())
+    {
+        if (w.bubbleTime <= 0.f || w.state != WState::Lyoko || w.sector != si)
+            continue;
+        const float a = std::min(1.f, w.bubbleTime / 0.5f);
+        std::string s = w.bubble;
+        if (s.size() > 46)
+        {
+            const std::size_t cut = s.rfind(' ', 44);
+            s = s.substr(0, cut == std::string::npos ? 44 : cut) + "…";
+        }
+        sf::Text tx = text(s, 12, alpha(theme::White, a), {}, false);
+        const auto b = tx.getLocalBounds();
+        sf::Vector2f p = toScreen(w.pos) + sf::Vector2f{14.f, -40.f};
+        p.x = std::clamp(p.x, m_mapRect.position.x + 4.f, m_mapRect.position.x + m_mapRect.size.x - b.size.x - 12.f);
+        p.y = std::max(p.y, m_mapRect.position.y + 14.f);
+        for (bool moved = true; moved;)
+        {
+            moved = false;
+            const sf::FloatRect r(p + b.position - sf::Vector2f{6.f, 5.f}, b.size + sf::Vector2f{12.f, 10.f});
+            for (const auto& o : placed)
+                if (r.findIntersection(o))
+                {
+                    p.y = o.position.y - r.size.y - 4.f - b.position.y + 5.f;
+                    moved = true;
+                }
+        }
+        placed.emplace_back(p + b.position - sf::Vector2f{6.f, 5.f}, b.size + sf::Vector2f{12.f, 10.f});
+        sf::RectangleShape box(b.size + sf::Vector2f{12.f, 10.f});
+        box.setPosition(p - sf::Vector2f{6.f, 5.f} + b.position);
+        box.setFillColor({4, 14, 30, static_cast<std::uint8_t>(220 * a)});
+        box.setOutlineThickness(1.5f);
+        box.setOutlineColor(gfx::toSf(w.color, static_cast<std::uint8_t>(255 * a)));
+        t.draw(box);
+        thickLine(t, toScreen(w.pos) + sf::Vector2f{6.f, -8.f}, p + sf::Vector2f{4.f, b.size.y + 6.f}, 1.5f,
+                  gfx::toSf(w.color, static_cast<std::uint8_t>(255 * a)));
+        tx.setPosition(p);
+        t.draw(tx);
+    }
+}
+
+void App::drawWarriors(sf::RenderTarget& t)
+{
+    const sf::FloatRect panel({1230.f, 50.f}, {360.f, 592.f});
+    drawPanel(t, panel, "LYOKOGUERRIERS", theme::Cyan);
+    const float x = panel.position.x + 10.f;
+    float y = panel.position.y + 32.f;
+
+    for (std::size_t i = 0; i < m_sim.warriors().size(); ++i)
+    {
+        const Warrior& w = m_sim.warriors()[i];
+        const sf::Color col = gfx::toSf(w.color);
+        const bool sel = isSelected(static_cast<int>(i));
+        const sf::FloatRect card({x, y}, {340.f, 104.f});
+        m_cardRects[i] = card;
+        sf::RectangleShape bg(card.size);
+        bg.setPosition(card.position);
+        bg.setFillColor(alpha(col, w.state == WState::Lyoko ? 0.10f : 0.04f));
+        bg.setOutlineThickness(sel ? 2.f : 1.f);
+        bg.setOutlineColor(sel ? theme::White : alpha(col, 0.35f));
+        t.draw(bg);
+        sf::RectangleShape stripe({4.f, card.size.y});
+        stripe.setPosition(card.position);
+        stripe.setFillColor(col);
+        t.draw(stripe);
+
+        t.draw(text(w.name, 18, col, {x + 12.f, y + 4.f}, true));
+        t.draw(text("Ctrl+" + std::to_string(i + 1), 10, theme::Dim, {x + 290.f, y + 4.f}));
+        sf::Color sc = theme::Dim;
+        std::string state = wstateName(w.state);
+        if (w.state == WState::Lyoko)
+        {
+            sc = theme::Green;
+            state += std::string(" · ") + territoryName(static_cast<Territory>(w.sector));
+            if (w.inTower)
+                state += " · TOUR";
+        }
+        else if (w.state != WState::Terre)
+            sc = theme::Orange;
+        t.draw(text(state, 13, sc, {x + 110.f, y + 8.f}));
+
+        if (w.state == WState::Lyoko)
+        {
+            // Ordre en cours et capacité.
+            t.draw(text("» " + orderLabel(w), 12, theme::White, {x + 12.f, y + 30.f}));
+            const bool ready = w.abilityCd <= 0.f;
+            const std::string ab = std::string(abilityName(w.ability)) +
+                                   (w.abilityTime > 0.f ? " (actif)" : ready ? " : prêt" : "");
+            t.draw(text(ab, 11, ready || w.abilityTime > 0.f ? theme::Cyan : theme::Dim, {x + 12.f, y + 47.f}));
+            drawBar(t, {{x + 190.f, y + 50.f}, {138.f, 6.f}}, 1.f - w.abilityCd / w.abilityCooldownMax,
+                    ready ? theme::Cyan : alpha(theme::Cyan, 0.5f));
+        }
+        else
+        {
+            // Signature de virtualisation : onde procédurale propre à chaque profil.
+            const std::uint32_t h = util::hash(w.name);
+            sf::VertexArray wave(sf::PrimitiveType::LineStrip);
+            const bool active = w.state != WState::Terre;
+            for (int k = 0; k <= 160; ++k)
+            {
+                const float fx = k / 160.f;
+                const float f1 = 3.f + (h % 5), f2 = 7.f + ((h >> 4) % 7), ph = (h >> 8) % 100 / 10.f;
+                float v = std::sin(fx * f1 * Pi + ph + (active ? m_realTime * 3.f : 0.f)) * 0.6f +
+                          std::sin(fx * f2 * Pi - (active ? m_realTime * 5.f : 0.f)) * 0.4f;
+                v *= active ? 1.f : 0.25f;
+                wave.append({{x + 12.f + fx * 316.f, y + 42.f + v * 8.f}, alpha(col, active ? 0.9f : 0.4f)});
+            }
+            t.draw(wave);
+        }
+
+        float ratio = w.lp / 100.f;
+        sf::Color bc = mix(theme::Red, theme::Green, ratio);
+        std::string label = "PV " + std::to_string(static_cast<int>(w.lp));
+        if (w.state == WState::Transfert || w.state == WState::Virtualisation || w.state == WState::Devirtualisation)
+        {
+            const float total = w.state == WState::Transfert      ? Simulation::TransferTime
+                                : w.state == WState::Virtualisation ? Simulation::VirtualizationTime
+                                                                    : Simulation::DevirtualizationTime;
+            ratio = w.timer / total;
+            bc = theme::Cyan;
+            label = std::string(wstateName(w.state)) + "...";
+        }
+        else if (w.state == WState::Scanner)
+            label = "Scanner " + std::to_string(w.scanner + 1) + " - prêt";
+        t.draw(text(label, 12, theme::Dim, {x + 12.f, y + 62.f}));
+        drawBar(t, {{x + 12.f, y + 80.f}, {316.f, 14.f}}, ratio, bc,
+                w.state == WState::Lyoko || w.state == WState::Terre ? 10 : 0);
+        y += 112.f;
+    }
+
+    // Les trois scanners.
+    t.draw(text("SCANNERS", 13, theme::Cyan, {x, y + 2.f}, true));
+    y += 22.f;
+    for (int s = 0; s < 3; ++s)
+    {
+        const float sx = x + 10.f + s * 112.f;
+        const int occ = m_sim.scanners()[s];
+        const sf::Color c = occ >= 0 ? gfx::toSf(m_sim.warriors()[occ].color) : theme::Dim;
+        sf::RectangleShape tube({90.f, 56.f});
+        tube.setPosition({sx, y});
+        tube.setFillColor(alpha(c, occ >= 0 ? 0.15f + 0.1f * std::sin(m_realTime * 8.f) : 0.05f));
+        tube.setOutlineThickness(1.5f);
+        tube.setOutlineColor(alpha(c, 0.8f));
+        t.draw(tube);
+        if (occ >= 0)
+            for (int k = 0; k < 3; ++k)
+            {
+                const float f = std::fmod(m_realTime * 1.5f + k / 3.f, 1.f);
+                sf::RectangleShape ringLine({90.f, 2.f});
+                ringLine.setPosition({sx, y + 56.f - f * 56.f});
+                ringLine.setFillColor(alpha(c, 1.f - f));
+                t.draw(ringLine);
+            }
+        t.draw(text("S" + std::to_string(s + 1), 12, theme::Dim, {sx + 4.f, y + 2.f}));
+        t.draw(text(occ >= 0 ? m_sim.warriors()[occ].name : "libre", 13, occ >= 0 ? c : theme::Dim, {sx + 8.f, y + 32.f},
+                    occ >= 0));
+    }
+}
+
+void App::drawOverlay(sf::RenderTarget& t)
+{
+    // Lignes de balayage façon écran cathodique.
+    sf::VertexArray lines(sf::PrimitiveType::Lines);
+    for (float y = 0.f; y < LogicalH; y += 3.f)
+    {
+        lines.append({{0.f, y}, {0, 0, 0, 40}});
+        lines.append({{LogicalW, y}, {0, 0, 0, 40}});
+    }
+    t.draw(lines);
+    const float band = std::fmod(m_realTime * 120.f, LogicalH + 200.f) - 100.f;
+    sf::RectangleShape glow({LogicalW, 60.f});
+    glow.setPosition({0.f, band});
+    glow.setFillColor({120, 200, 255, 8});
+    t.draw(glow);
+
+    if (m_sim.attack().active)
+    {
+        const float a = 0.25f + 0.25f * std::sin(m_realTime * 4.f);
+        sf::RectangleShape frame({LogicalW - 6.f, LogicalH - 6.f});
+        frame.setPosition({3.f, 3.f});
+        frame.setFillColor(sf::Color::Transparent);
+        frame.setOutlineThickness(3.f);
+        frame.setOutlineColor(alpha(theme::Red, a));
+        t.draw(frame);
+    }
+
+    if (m_sim.flashGreen() > 0.f)
+    {
+        sf::RectangleShape f({LogicalW, LogicalH});
+        f.setFillColor(alpha(theme::Green, m_sim.flashGreen() * 0.25f));
+        t.draw(f);
+    }
+    if (m_sim.flashWhite() > 0.f)
+    {
+        const float k = m_sim.flashWhite();
+        const float r = (1.f - k) * 1100.f + 40.f;
+        sf::RectangleShape f({LogicalW, LogicalH});
+        f.setFillColor(alpha(sf::Color::White, k * 0.85f));
+        t.draw(f);
+        ring(t, {LogicalW / 2.f, LogicalH / 2.f}, r, 30.f * k, alpha(sf::Color::White, k));
+        if (k > 0.3f)
+        {
+            sf::Text rv = text("RETOUR VERS LE PASSÉ", 46, alpha({20, 60, 120}, k), {}, true);
+            const auto b = rv.getLocalBounds();
+            rv.setOrigin(b.position + b.size / 2.f);
+            rv.setPosition({LogicalW / 2.f, LogicalH / 2.f});
+            t.draw(rv);
+        }
+    }
+}

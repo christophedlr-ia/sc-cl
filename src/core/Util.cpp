@@ -1,42 +1,12 @@
 #include "Util.hpp"
 
+#include <cctype>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 namespace util
 {
-std::mt19937& rng()
-{
-    static std::mt19937 engine{std::random_device{}()};
-    return engine;
-}
-
-void seed(std::uint32_t s)
-{
-    rng().seed(s);
-}
-
-float randf(float a, float b)
-{
-    return std::uniform_real_distribution<float>(a, b)(rng());
-}
-
-int randi(int a, int b)
-{
-    return std::uniform_int_distribution<int>(a, b)(rng());
-}
-
-bool chance(float p)
-{
-    return randf(0.f, 1.f) < p;
-}
-
-std::string toUtf8(const sf::String& s)
-{
-    const auto bytes = s.toUtf8();
-    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
-}
-
 std::string fold(const std::string& in)
 {
     static const std::pair<const char*, char> table[] = {
@@ -96,5 +66,11 @@ std::uint32_t hash(const std::string& s)
         h *= 16777619u;
     }
     return h;
+}
+std::string replace(std::string s, const std::string& key, const std::string& value)
+{
+    for (std::size_t pos = s.find(key); pos != std::string::npos; pos = s.find(key, pos + value.size()))
+        s.replace(pos, key.size(), value);
+    return s;
 }
 } // namespace util

@@ -8,26 +8,34 @@ Les visuels restent originaux : Lyokoguerriers = marqueurs/fiches, monstres = gl
 ## Compilation / exécution
 - SFML 3.1.0 est récupérée par `FetchContent` (le système n'a que SFML 2.6 dans /usr/local) ;
   `SFML_USE_SYSTEM_DEPS=OFF` (pas de harfbuzz-dev système). Premier configure : quelques minutes.
-- `cmake -S . -B build && cmake --build build -j4` → `build/sc-cl`
+- `cmake -S . -B build && cmake --build build -j4` → `build/sc-cl` et `build/sc_tests`.
+- Options CMake : `SC_CL_BUILD_APP` (SFML), `SC_CL_BUILD_TESTS` (doctest 2.5.2 via FetchContent).
+- Tests unitaires : `./build/sc_tests` (ou `ctest --test-dir build`). Ils ne dépendent PAS de SFML.
 - Police : DejaVu Sans Mono par défaut, surcharge via `SC_CL_FONT` / `SC_CL_FONT_BOLD`.
-- Test sans fenêtre (rendu hors écran, nécessite un DISPLAY pour le contexte GL) :
-  `./build/sc-cl --seed 7 --screenshot out.png --duration 40 --script "1:xana desert;2:superscan;9:virtualiser tous;38:code lyoko"`
-  → c'est la méthode de vérification visuelle à utiliser (lire le PNG ensuite).
+- Vérification visuelle (rendu hors écran, nécessite un DISPLAY pour le contexte GL) :
+  `./build/sc-cl --seed 7 --screenshot out.png --duration 16 --script "1:xana desert;1.5:superscan;9:virtualiser tous;14:odd defends tour 2"`
+  puis lire le PNG.
 
-## Architecture (src/)
-- `Noise` : bruit de valeur, fBm, ridged.
-- `Sector` : un territoire (grille 96×60, cases de 9 px) — forme générée par bruit + seuil par quantile,
-  plus grande région connexe conservée, 6 tours, point d'arrivée, A* 8-voisins, peinture de la texture.
-- `Simulation` : Lyokoguerriers (pipeline Terre→Attente→Transfert→Scanner→Virtualisation→Lyoko→Dévirtualisation,
-  3 scanners + file), IA de combat, monstres, XANA (attaques aléatoires, danger monde réel, renforts),
-  superscan, code Lyoko, retour vers le passé. Communique via un `Logger`.
-- `Console` : terminal (historique ↑/↓, Tab, PageUp/PageDown, curseur).
-- `App` : fenêtre 1600×900 logique (letterbox), commandes (`execute`, accents ignorés via `util::fold`), rendu.
-- `Util` : RNG global (graine `--seed`), UTF-8 (`util::u8` obligatoire pour tout texte accentué), couleurs.
+## Architecture
+- `src/core/` (bibliothèque `sc_core`, **sans SFML**, testée) :
+  - `Util` : `Vec2i`/`Vec2f`/`Rgb` maison, `Rng` (une instance par simulation → déterminisme), `fold` (accents).
+  - `Noise`, `Sector` (grille 96×60, tours, arrivée, A* sans coupe de coin, `randomWalkableNear(rng, …)`).
+  - `Voice` : répliques ORIGINALES par personnage et événement (`{nom}`, `{cible}` substitués).
+  - `Simulation` : pipeline de virtualisation (3 scanners + file), ordres (`Auto/Move/Tower/Attack/Escort/
+    Defend/Retreat`), évaluation du danger d'un ordre (`threatAt`, protestation de Yumi/Ulrich, parfois Odd),
+    capacités (Ulrich Supersprint, Yumi Télékinésie, Odd Bouclier, Aelita Ailes), IA autonome, monstres,
+    XANA, superscan, code Lyoko, RVLP. Sorties via `Logger` (journal) et `Speaker` (répliques).
+    Index fixes des guerriers : 0 Aelita, 1 Ulrich, 2 Yumi, 3 Odd. Hooks de test : `debugPlace`, `debugSpawn`,
+    `debugSetNextAttack`.
+- `src/app/` (SFML) : `SectorPainter` (texture procédurale d'un territoire), `Console`, `Gfx` (conversions),
+  `App` (fenêtre 1600×900 logique, commandes, souris, rendu des itinéraires/cibles/bulles).
+- `tests/` : doctest ; `Helpers.hpp` fournit `TestWorld` (journal/répliques capturés, `runUntil`).
 
 ## Conventions
-- Code et commentaires en français ; textes UTF-8 passés par `util::u8`.
+- Code et commentaires en français ; textes UTF-8 passés par `gfx::u8` côté SFML.
 - Les monstres ne s'affichent que si la tour est localisée ou qu'un guerrier est sur le territoire.
+- Grammaire des ordres : « <noms> <verbe> [args] » ou « <verbe> » appliqué à la sélection.
+- Toute nouvelle logique de jeu va dans `core` avec un test ; `app` ne fait qu'afficher/traduire les entrées.
 
 ## Workflow Git (demandé par l'utilisateur)
 - Travailler sur des branches, jamais directement sur `main` ; ouvrir une PR avec `gh`.

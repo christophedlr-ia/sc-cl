@@ -30,16 +30,27 @@ private:
     static constexpr float LogicalW = 1600.f;
     static constexpr float LogicalH = 900.f;
 
+    // --- Entrées ---
     void handleEvent(const sf::Event& e, sf::RenderWindow& window);
-    void execute(const std::string& line);
-    void step(float dt);
-    void print(LogKind k, const std::string& s) { m_console.print(k, s, m_sim.time()); }
-    std::vector<int> parseWarriors(const std::vector<std::string>& args, std::size_t from, int* sectorOut);
-    std::vector<std::string> completionWords() const;
-    void printHelp();
-    void printStatus();
+    void leftClick(sf::Vector2f p, bool additive);
+    void rightClick(sf::Vector2f p, bool defend);
+    std::optional<Vec2f> mapCell(sf::Vector2f p) const;
 
-    // Rendu
+    // --- Commandes ---
+    void execute(const std::string& line);
+    bool executeOrder(const std::vector<int>& who, const std::vector<std::string>& args, std::size_t verb);
+    void issue(const std::vector<int>& who, Order o);
+    void step(float dt);
+    void print(LogKind k, const std::string& s) { m_console.print(k, s, m_realTime); }
+    std::vector<int> parseWarriors(const std::vector<std::string>& args, std::size_t from, int* sectorOut);
+    int parseMonster(const std::string& s, int forWarrior) const;
+    std::vector<std::string> completionWords() const;
+    void printHelp(const std::string& topic);
+    void printStatus();
+    void select(const std::vector<int>& who, bool additive = false);
+    bool isSelected(int w) const;
+
+    // --- Rendu ---
     void render(sf::RenderTarget& t);
     void buildStaticTextures();
     void drawPanel(sf::RenderTarget& t, sf::FloatRect r, const std::string& title, sf::Color edge) const;
@@ -47,12 +58,16 @@ private:
     void drawOverview(sf::RenderTarget& t);
     void drawThreat(sf::RenderTarget& t);
     void drawMap(sf::RenderTarget& t);
+    void drawOrders(sf::RenderTarget& t, int sector);
+    void drawBubbles(sf::RenderTarget& t, int sector);
     void drawWarriors(sf::RenderTarget& t);
     void drawOverlay(sf::RenderTarget& t);
     void drawMonster(sf::RenderTarget& t, const Monster& m, sf::Vector2f p) const;
     void drawBar(sf::RenderTarget& t, sf::FloatRect r, float ratio, sf::Color c, int segments = 0) const;
     sf::Text text(const std::string& s, unsigned size, sf::Color c, sf::Vector2f pos, bool bold = false) const;
+    sf::Vector2f toScreen(Vec2f cell) const;
     bool sectorVisible(int s) const;
+    std::string orderLabel(const Warrior& w) const;
 
     Options m_opt;
     Simulation m_sim;
@@ -62,9 +77,12 @@ private:
     std::array<sf::Texture, TerritoryCount> m_sectorTex;
     sf::Texture m_background;
     std::array<sf::FloatRect, TerritoryCount> m_thumbRects{};
+    std::array<sf::FloatRect, 4> m_cardRects{};
     sf::FloatRect m_mapRect{};
+    std::optional<Vec2f> m_hover; // case survolée sur la carte
 
-    int m_selected = 0;
+    int m_view = 0;               // territoire affiché
+    std::vector<int> m_selection; // Lyokoguerriers sélectionnés
     float m_speed = 1.f;
     bool m_paused = false;
     bool m_quit = false;

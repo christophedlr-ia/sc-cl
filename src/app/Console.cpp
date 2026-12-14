@@ -1,7 +1,7 @@
 #include "Console.hpp"
 
 #include "Theme.hpp"
-#include "Util.hpp"
+#include "Gfx.hpp"
 
 #include <SFML/Graphics/RectangleShape.hpp>
 #include <SFML/Graphics/Text.hpp>
@@ -24,9 +24,17 @@ sf::Color logColor(LogKind k)
     return theme::White;
 }
 
+void Console::print(sf::Color color, const std::string& utf8, float now)
+{
+    m_lines.push_back({LogKind::Info, gfx::u8(utf8), now, color});
+    while (m_lines.size() > 400)
+        m_lines.pop_front();
+    m_scroll = 0;
+}
+
 void Console::print(LogKind kind, const std::string& utf8, float now)
 {
-    m_lines.push_back({kind, util::u8(utf8), now});
+    m_lines.push_back({kind, gfx::u8(utf8), now, std::nullopt});
     while (m_lines.size() > 400)
         m_lines.pop_front();
     m_scroll = 0;
@@ -44,7 +52,7 @@ void Console::textEntered(char32_t c)
 
 std::string Console::keyEnter()
 {
-    const std::string cmd = util::toUtf8(m_input);
+    const std::string cmd = gfx::toUtf8(m_input);
     if (!m_input.isEmpty() && (m_history.empty() || m_history.back() != m_input))
         m_history.push_back(m_input);
     m_historyPos = m_history.size();
@@ -105,7 +113,7 @@ void Console::scroll(int lines)
 void Console::complete(const std::vector<std::string>& words)
 {
     // Complète le mot en cours (le dernier) avec le premier candidat correspondant.
-    const std::string in = util::toUtf8(m_input);
+    const std::string in = gfx::toUtf8(m_input);
     const auto space = in.find_last_of(' ');
     const std::string prefix = space == std::string::npos ? in : in.substr(space + 1);
     const std::string head = space == std::string::npos ? "" : in.substr(0, space + 1);
@@ -129,7 +137,7 @@ void Console::complete(const std::vector<std::string>& words)
     }
     if (common.size() < prefix.size())
         return;
-    m_input = util::u8(head + common + (matches.size() == 1 ? " " : ""));
+    m_input = gfx::u8(head + common + (matches.size() == 1 ? " " : ""));
     m_cursor = m_input.getSize();
 }
 
@@ -171,10 +179,10 @@ void Console::draw(sf::RenderTarget& target, const sf::Font& font, sf::FloatRect
     // Ligne de saisie.
     sf::RectangleShape bar({area.size.x, lineH + 6.f});
     bar.setPosition({area.position.x, inputY - 3.f});
-    bar.setFillColor(util::alpha(theme::Cyan, 0.08f));
+    bar.setFillColor(gfx::alpha(theme::Cyan, 0.08f));
     target.draw(bar);
 
-    sf::Text prompt(font, util::u8("SC> "), Size);
+    sf::Text prompt(font, gfx::u8("SC> "), Size);
     prompt.setFillColor(theme::Cyan);
     prompt.setPosition({area.position.x + 6.f, inputY});
     target.draw(prompt);
@@ -192,7 +200,7 @@ void Console::draw(sf::RenderTarget& target, const sf::Font& font, sf::FloatRect
         const sf::Vector2f p{input.getPosition().x + m_cursor * font.getGlyph(U'M', Size, false).advance, inputY};
         sf::RectangleShape cursor({9.f, 17.f});
         cursor.setPosition({p.x, inputY + 1.f});
-        cursor.setFillColor(util::alpha(theme::Cyan, 0.75f));
+        cursor.setFillColor(gfx::alpha(theme::Cyan, 0.75f));
         target.draw(cursor);
     }
 
@@ -212,7 +220,7 @@ void Console::draw(sf::RenderTarget& target, const sf::Font& font, sf::FloatRect
             sf::Text t(font, *p, Size);
             // Apparition progressive des nouvelles lignes.
             const float age = std::clamp((now - it->stamp) * 6.f, 0.f, 1.f);
-            t.setFillColor(util::alpha(logColor(it->kind), 0.35f + 0.65f * age));
+            t.setFillColor(gfx::alpha(it->color.value_or(logColor(it->kind)), 0.35f + 0.65f * age));
             t.setPosition({area.position.x + 8.f, y});
             target.draw(t);
             y -= lineH;
@@ -220,7 +228,7 @@ void Console::draw(sf::RenderTarget& target, const sf::Font& font, sf::FloatRect
     }
     if (m_scroll > 0)
     {
-        sf::Text s(font, util::u8("▲ défilement : " + std::to_string(m_scroll) + " (Fin pour revenir)"), 12);
+        sf::Text s(font, gfx::u8("▲ défilement : " + std::to_string(m_scroll) + " (Fin pour revenir)"), 12);
         s.setFillColor(theme::Orange);
         s.setPosition({area.position.x + area.size.x - 300.f, area.position.y});
         target.draw(s);
