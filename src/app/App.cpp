@@ -1833,7 +1833,7 @@ void App::drawEnergy(sf::RenderTarget& t)
     {
         int off = 0;
         for (PowerSystem s : ShownSystems)
-            off += !e.enabled(s);
+            off += !e.enabled(s) && powerSystemDefaultOn(s); // l'atelier arrêté est l'état normal
         t.draw(text(off ? std::to_string(off) + " système(s) hors tension" : "Systèmes nominaux", 12,
                     off ? theme::Orange : alpha(theme::Green, 0.8f), {x, y}));
     }
