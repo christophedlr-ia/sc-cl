@@ -164,6 +164,8 @@ bool Simulation::virtualizeVehicle(int vi, int near)
         alt = std::clamp(w.alt + 1.f, t.columnTop(c) + Terrain::FlightGap, spec.maxAltitude);
     }
 
+    if (!reserveMemory(m_resources.params().memVehicle[vi], std::string("virtualiser l'") + spec.name))
+        return false;
     if (!payEnergy(PowerSystem::Vehicules, m_energy.params().costVehicleVirtualization,
                    std::string("virtualiser l'") + spec.name))
         return false;
@@ -527,7 +529,7 @@ void Simulation::updateVehicle(int vi, float dt)
     v.hitFlash = std::max(0.f, v.hitFlash - dt * 3.f);
     if (v.state == VehicleState::Virtualisation)
     {
-        if ((v.timer += dt) >= VehicleVirtualizationTime)
+        if ((v.timer += dt * m_resources.speed(PowerSystem::Vehicules)) >= VehicleVirtualizationTime)
         {
             v.state = VehicleState::Actif;
             log(LogKind::Ok, std::string(spec.name) + " opérationnel.");

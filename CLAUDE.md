@@ -30,6 +30,11 @@ Les visuels restent originaux : Lyokoguerriers = marqueurs/fiches, monstres = gl
     chaque pas depuis l'état (`computeLoads`), coûts ponctuels tout-ou-rien (`payEnergy`), alertes,
     délestage, systèmes non essentiels coupables. Paramètres centralisés dans `energyParams()`.
     Règles : `docs/ENERGIE.md`.
+  - `Resources` (+ `SimulationResources.cpp`) : mémoire (Mo : zones réservées noyau / Lyoko + programmes)
+    et calcul (UC, répartition par priorité avec planchers → `speed(programme)`). Les programmes SONT les
+    `PowerSystem` (`using Program`) : état marche/arrêt unique dans `EnergyGrid::enabled`, activité dérivée
+    une seule fois (`activity()`) pour `computeLoads` et `computeDemands`. Paramètres : `resourceParams()`.
+    Règles : `docs/RESSOURCES.md`.
   - `Camera` : projection Plan (carte 2D actuelle) ou perspective (caméra libre / vue subjective).
     Pas de moteur 3D : voir `docs/ARCHITECTURE-3D.md`.
   - `Voice` : répliques ORIGINALES par personnage et événement (`{nom}`, `{cible}` substitués).
@@ -57,6 +62,12 @@ Les visuels restent originaux : Lyokoguerriers = marqueurs/fiches, monstres = gl
 - Énergie : toute nouvelle opération coûteuse passe par `payEnergy` (refus motivé) ; toute charge continue
   s'ajoute dans `computeLoads`. Les fonctions de sécurité (dévirtualisation, RVLP d'urgence) ne sont jamais
   refusées. Le RVLP ne restaure jamais la réserve. Hook de test : `debugEnergy()`.
+- Ressources : toute opération qui occupe de la mémoire vérifie `reserveMemory` (refus motivé, après
+  `computeDemands` : deux demandes du même pas se voient) ; l'occupation n'est jamais stockée à part,
+  elle se recalcule depuis l'état (libération automatique à la fin ou à l'annulation). Une opération
+  minutée avance de `dt * m_resources.speed(prog)` (exactement 1 sans saturation). Les paramètres par
+  défaut ne doivent jamais limiter une partie sans l'atelier (vérifié par les tests). Hooks de test :
+  `debugResources()` (`debugSetMemoryCapacity`, `debugSetCpuCapacity`).
 - Hooks de test véhicules : `debugPlaceVehicle`, `debugBoard`, `debugHitVehicle`, `Sector::debugSetTerrain`.
 - Non-régression visuelle : comparer avec `cmp` les captures (`--screenshot`) avant/après une modification
   de structure ; elles sont déterministes à graine et script identiques.

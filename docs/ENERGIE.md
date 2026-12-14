@@ -33,6 +33,7 @@ modifier pour rééquilibrer.
 | Par scanner en transfert ou en virtualisation | +4 | — (procédure en cours) |
 | Par Lyokoguerrier sur Lyoko ou en dévirtualisation | 4 | non, essentiel |
 | Overbike / Overboard / Overwing présent | 3 / 3 / 4 | non, mais délestable |
+| Atelier de programmation (arrêté au démarrage) | 4 | oui |
 
 | Coût ponctuel | kJ |
 |---|---|
@@ -96,6 +97,11 @@ essentiels :
 - **superscan** : plus de balayage possible. Couper le système interrompt un balayage en cours.
 - **scanners** : plus de transfert possible. La coupure est refusée pendant une procédure de
   transfert.
+- **atelier** : le programme de Jérémie, gros consommateur de mémoire et de calcul (voir
+  [RESSOURCES.md](RESSOURCES.md)). Il démarre arrêté.
+
+Les systèmes sont aussi les programmes du module de ressources : leur état marche / arrêt est
+unique. Remettre un système sous tension exige donc la mémoire qu'il occupe ; le refus est motivé.
 
 La commande `energie economie` coupe ceux qui ne travaillent pas : elle épargne un balayage ou un
 transfert en cours.
@@ -105,11 +111,12 @@ Couper un système essentiel (noyau, Lyokoguerriers, véhicules, RVLP) est refus
 **Délestage automatique** : quand la réserve est vide et la demande supérieure à la production,
 le SuperCalculateur coupe un élément par pas, dans cet ordre :
 
-1. le superscan ;
-2. l'holomap ;
-3. la veille des scanners (sauf procédure en cours) ;
-4. les véhicules vides ;
-5. les véhicules occupés dont l'équipage peut descendre sans risque.
+1. l'atelier ;
+2. le superscan ;
+3. l'holomap ;
+4. la veille des scanners (sauf procédure en cours) ;
+5. les véhicules vides ;
+6. les véhicules occupés dont l'équipage peut descendre sans risque.
 
 Un équipage au-dessus de la mer numérique n'est jamais largué. Dans ce cas, le déficit résiduel
 est simplement non couvert : la réserve reste à 0.
@@ -126,7 +133,7 @@ est simplement non couvert : la réserve reste à 0.
 | Commande | Effet |
 |---|---|
 | `energie` (`energie etat`) | rapport : réserve, autonomie, production, consommation, bilan, détail et cumul par système |
-| `energie couper <système>` | met hors tension `holomap`, `superscan` ou `scanners` |
+| `energie couper <système>` | met hors tension `holomap`, `superscan`, `scanners` ou `atelier` |
 | `energie activer <système>` | remet sous tension |
 | `energie economie` | coupe tous les systèmes non essentiels inutilisés |
 | `aide energie` | aide et coûts ponctuels |

@@ -580,13 +580,31 @@ void Simulation::requestTransfer(const std::vector<int>& list, int sector, bool 
 
 void Simulation::assignScanners()
 {
+    if (m_queue.empty())
+        m_memoryWait = -1;
     for (int s = 0; s < 3 && !m_queue.empty(); ++s)
     {
         if (m_scanners[s] >= 0)
             continue;
         const int i = m_queue.front();
-        m_queue.pop_front();
         Warrior& w = m_warriors[i];
+        // Une procédure occupe la mémoire du scanner et du profil du Lyokoguerrier. Faute de place,
+        // la file attend (nouvelle tentative à chaque pas) ; l'alerte n'est donnée qu'une fois.
+        computeDemands();
+        const float need = m_resources.params().memProcedure;
+        if (!m_resources.fits(need))
+        {
+            if (m_memoryWait != i)
+            {
+                m_memoryWait = i;
+                reserveMemory(need, "le transfert " + ofName(w.name));
+            }
+            w.timer = std::max(w.timer, 0.001f); // pas de « attend qu'un scanner se libère »
+            break;
+        }
+        if (m_memoryWait == i)
+            m_memoryWait = -1;
+        m_queue.pop_front();
         m_scanners[s] = i;
         w.scanner = s;
         w.state = WState::Transfert;
@@ -630,6 +648,8 @@ void Simulation::devirtualize(const std::vector<int>& list)
                 m_scanners[w.scanner] = -1;
             w.scanner = -1;
             std::erase(m_queue, i);
+            if (m_memoryWait == i)
+                m_memoryWait = -1;
             w.state = WState::Terre;
             log(LogKind::Info, "Procédure annulée pour " + w.name + ".");
         }
@@ -676,6 +696,9 @@ bool Simulation::startScan()
         log(LogKind::Warn, "Superscan hors tension. Tapez « energie activer superscan ».");
         return false;
     }
+    const ResourceParams& rp = m_resources.params();
+    if (!reserveMemory(rp.memSuperscanActive - rp.memSuperscanStandby, "lancer le superscan"))
+        return false;
     if (!payEnergy(PowerSystem::Superscan, m_energy.params().costSuperscan, "lancer le superscan"))
         return false;
     m_scan.running = true;
@@ -722,6 +745,9 @@ bool Simulation::returnToPast()
         log(LogKind::Warn, "Aucune attaque récente à effacer.");
         return false;
     }
+    // Le calcul du retour occupe un pic de mémoire, rendu dès la fin de l'opération (instantanée).
+    if (!reserveMemory(m_resources.params().memReturnToPast, "le retour vers le passé"))
+        return false;
     // L'énergie est dépensée dans le monde réel : le retour vers le passé ne la rend pas.
     if (!payEnergy(PowerSystem::Rvlp, m_energy.params().costReturnToPast, "le retour vers le passé"))
         return false;
@@ -741,6 +767,7 @@ bool Simulation::returnToPast()
         w.abilityTime = 0.f;
     }
     m_queue.clear();
+    m_memoryWait = -1;
     m_monsters.clear();
     resetVehicles();
     log(LogKind::Ok, "Retour vers le passé !");
@@ -802,6 +829,10 @@ void Simulation::update(float dt)
     m_flashGreen = std::max(0.f, m_flashGreen - dt * 0.8f);
     for (auto& cd : m_voiceCd)
         cd = std::max(0.f, cd - dt);
+    // Répartition du calcul pour ce pas ; la file des scanners retente sa chance (mémoire libérée).
+    updateResources(dt);
+    if (!m_queue.empty())
+        assignScanners();
 
     for (auto& w : m_warriors)
     {
@@ -850,10 +881,12 @@ void Simulation::update(float dt)
 void Simulation::updateWarriorPipeline(Warrior& w, float dt)
 {
     w.hitFlash = std::max(0.f, w.hitFlash - dt * 3.f);
+    // Les procédures avancent au rythme du calcul qui leur est attribué (1 sans saturation).
+    const float scanDt = dt * m_resources.speed(PowerSystem::Scanners);
     switch (w.state)
     {
         case WState::Transfert:
-            if ((w.timer += dt) >= TransferTime)
+            if ((w.timer += scanDt) >= TransferTime)
             {
                 w.state = WState::Scanner;
                 w.timer = 0.f;
@@ -861,7 +894,7 @@ void Simulation::updateWarriorPipeline(Warrior& w, float dt)
             }
             break;
         case WState::Scanner:
-            if (w.autoVirt && (w.timer += dt) >= ScannerTime)
+            if (w.autoVirt && (w.timer += scanDt) >= ScannerTime)
             {
                 if (!payEnergy(PowerSystem::Lyokoguerriers, m_energy.params().costVirtualization,
                                "virtualiser " + w.name))
@@ -877,7 +910,7 @@ void Simulation::updateWarriorPipeline(Warrior& w, float dt)
             }
             break;
         case WState::Virtualisation:
-            if ((w.timer += dt) >= VirtualizationTime)
+            if ((w.timer += scanDt) >= VirtualizationTime)
             {
                 const Sector& s = *m_sectors[w.targetSector];
                 w.state = WState::Lyoko;
@@ -900,7 +933,8 @@ void Simulation::updateWarriorPipeline(Warrior& w, float dt)
             }
             break;
         case WState::Devirtualisation:
-            if ((w.timer += dt) >= DevirtualizationTime)
+            // Fonction de sécurité : programme critique, jamais bloqué (plancher garanti).
+            if ((w.timer += dt * m_resources.speed(PowerSystem::Lyokoguerriers)) >= DevirtualizationTime)
             {
                 w.state = WState::Terre;
                 w.lp = 100.f;
@@ -1463,7 +1497,7 @@ void Simulation::updateScan(float dt)
     if (!m_scan.running)
         return;
     const float before = m_scan.progress;
-    m_scan.progress = std::min(1.f, m_scan.progress + dt / ScanDuration);
+    m_scan.progress = std::min(1.f, m_scan.progress + dt * m_resources.speed(PowerSystem::Superscan) / ScanDuration);
     if (m_attack.active && !m_attack.located)
     {
         const float end = (m_attack.sector + 1) / 4.f;
@@ -1623,6 +1657,7 @@ void Simulation::updateXana(float dt)
             w.abilityTime = 0.f;
         }
         m_queue.clear();
+        m_memoryWait = -1;
         resetVehicles();
         endAttack(false);
         ++m_returns;

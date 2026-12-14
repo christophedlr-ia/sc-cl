@@ -2,6 +2,7 @@
 
 #include "Sector.hpp"
 #include "Energy.hpp"
+#include "Resources.hpp"
 #include "Vehicle.hpp"
 #include "Voice.hpp"
 
@@ -38,6 +39,8 @@ enum class WState
     Devirtualisation
 };
 const char* wstateName(WState s);
+// « d'Aelita », « de Yumi » : complément de nom avec élision.
+std::string ofName(const std::string& name);
 
 enum class OrderType
 {
@@ -268,6 +271,11 @@ public:
     void economyMode();                    // coupe tous les systèmes non essentiels inutilisés
     bool scannersBusy() const;             // un transfert ou une virtualisation est en cours
 
+    // Ressources informatiques (voir docs/RESSOURCES.md). Lancer / arrêter un programme : setPower.
+    const ResourceGrid& resources() const { return m_resources; }
+    ResourceGrid& debugResources() { return m_resources; }
+    bool setPriority(Program s, Priority p);
+
     bool virtualizeVehicle(int vehicle, int nearWarrior = -1);
     bool devirtualizeVehicle(int vehicle);
     // Débarque immédiatement (refusé au-dessus du vide sans capacité de vol active).
@@ -337,6 +345,20 @@ private:
     void updateScan(float dt);
     void updateEnergy(float dt);
     void computeLoads();
+    void updateResources(float dt);
+    void computeDemands();
+    // Vérifie qu'il reste `mo` Mo libres pour une opération ; sinon journalise le refus motivé.
+    bool reserveMemory(float mo, const std::string& what);
+    float standbyMemory(Program s) const; // mémoire occupée par un programme dès sa mise en marche
+    // Activité des programmes, dérivée de l'état : source unique des charges et des demandes.
+    struct ProgramActivity
+    {
+        int procedures = 0; // scanners occupés (transfert, attente dans le scanner, virtualisation)
+        int transfers = 0;  // transferts et virtualisations en cours
+        int warriors = 0;   // Lyokoguerriers virtualisés ou en dévirtualisation
+        std::array<bool, VehicleCount> vehicles{};
+    };
+    ProgramActivity activity() const;
     void shedLoad();
     bool payEnergy(PowerSystem s, float cost, const std::string& what);
     bool crewCanLeave(int vehicle, int* blocking = nullptr) const;
@@ -386,6 +408,8 @@ private:
     std::vector<Monster> m_monsters;
     std::array<Vehicle, VehicleCount> m_vehicles;
     EnergyGrid m_energy;
+    ResourceGrid m_resources;
+    int m_memoryWait = -1; // Lyokoguerrier bloqué dans la file faute de mémoire (alerte déjà donnée)
     std::vector<Beam> m_beams;
     std::vector<Burst> m_bursts;
     std::array<int, 3> m_scanners{-1, -1, -1};

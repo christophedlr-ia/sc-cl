@@ -21,6 +21,7 @@ const EnergyParams& energyParams()
         .scannerActive = 4.f,
         .warrior = 4.f,
         .vehicle = {3.f, 3.f, 4.f}, // Overbike, Overboard, Overwing
+        .atelier = 4.f,
         .costVirtualization = 150.f,
         .costVehicleVirtualization = 120.f,
         .costSuperscan = 100.f,
@@ -43,6 +44,7 @@ const char* powerSystemName(PowerSystem s)
         case PowerSystem::Lyokoguerriers: return "Lyokoguerriers";
         case PowerSystem::Vehicules: return "Véhicules";
         case PowerSystem::Rvlp: return "Retour vers le passé";
+        case PowerSystem::Atelier: return "Atelier";
     }
     return "?";
 }
@@ -58,18 +60,26 @@ const char* powerSystemKey(PowerSystem s)
         case PowerSystem::Lyokoguerriers: return "lyokoguerriers";
         case PowerSystem::Vehicules: return "vehicules";
         case PowerSystem::Rvlp: return "rvlp";
+        case PowerSystem::Atelier: return "atelier";
     }
     return "?";
 }
 
 bool powerSystemEssential(PowerSystem s)
 {
-    return !(s == PowerSystem::Holomap || s == PowerSystem::Superscan || s == PowerSystem::Scanners);
+    return !(s == PowerSystem::Holomap || s == PowerSystem::Superscan || s == PowerSystem::Scanners ||
+             s == PowerSystem::Atelier);
+}
+
+bool powerSystemDefaultOn(PowerSystem s)
+{
+    return s != PowerSystem::Atelier;
 }
 
 EnergyGrid::EnergyGrid(const EnergyParams& p) : m_p(p), m_reserve(std::clamp(p.initial, 0.f, p.capacity))
 {
-    m_enabled.fill(true);
+    for (int i = 0; i < PowerSystemCount; ++i)
+        m_enabled[i] = powerSystemDefaultOn(static_cast<PowerSystem>(i));
     m_lowWarned = ratio() < m_p.lowThreshold;
     m_criticalWarned = ratio() < m_p.criticalThreshold;
 }

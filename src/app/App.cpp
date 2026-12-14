@@ -592,7 +592,8 @@ std::vector<std::string> App::completionWords() const
             "va",       "tour",        "attaque",   "escorte",   "defends",   "repli",          "auto",
             "pouvoir",  "selection",   "ordres",    "arrivee",   "vehicule",  "vehicules",      "overbike",
             "overboard", "overwing",   "embarque",  "debarque",  "etat",      "energie",        "couper",
-            "activer",  "economie",    "holomap",   "scanners"};
+            "activer",  "economie",    "holomap",   "scanners",  "ressources", "lancer",        "arreter",
+            "priorite", "haute",       "normale",   "basse",     "atelier",   "liberer"};
 }
 
 std::vector<int> App::parseWarriors(const std::vector<std::string>& args, std::size_t from, int* sectorOut)
@@ -858,6 +859,8 @@ void App::execute(const std::string& line)
         m_sim.startScan();
     else if (cmd == "energie" || cmd == "energy" || cmd == "nrj")
         executeEnergy(args);
+    else if (is(cmd, {"ressources", "ressource", "res", "memoire", "ram", "cpu", "programmes"}))
+        executeResources(args);
     else if (cmd == "selection" || cmd == "sel")
     {
         if (args.size() == 1)
@@ -1086,8 +1089,52 @@ bool App::executeVehicle(int v, const std::vector<std::string>& args, std::size_
 namespace
 {
 // Systèmes affichés dans le détail (le RVLP n'a pas de consommation continue).
-constexpr PowerSystem ShownSystems[] = {PowerSystem::Noyau,     PowerSystem::Lyokoguerriers, PowerSystem::Vehicules,
-                                        PowerSystem::Scanners,  PowerSystem::Superscan,      PowerSystem::Holomap};
+constexpr PowerSystem ShownSystems[] = {PowerSystem::Noyau,    PowerSystem::Lyokoguerriers, PowerSystem::Vehicules,
+                                        PowerSystem::Scanners, PowerSystem::Superscan,      PowerSystem::Holomap,
+                                        PowerSystem::Atelier};
+
+// Complète à droite jusqu'à `width` caractères (et non octets : les noms sont en UTF-8).
+std::string padRight(std::string s, std::size_t width)
+{
+    const std::size_t chars = gfx::u8(s).getSize();
+    return chars < width ? s.append(width - chars, ' ') : s;
+}
+
+// Abréviations de priorité (pupitre) et lecture d'une priorité tapée au terminal.
+const char* priorityShort(Priority p)
+{
+    switch (p)
+    {
+        case Priority::Basse: return "BAS";
+        case Priority::Normale: return "NOR";
+        case Priority::Haute: return "HAU";
+        case Priority::Critique: return "CRI";
+    }
+    return "?";
+}
+
+int findPriority(const std::string& key)
+{
+    if (key.empty())
+        return -1;
+    for (Priority p : {Priority::Basse, Priority::Normale, Priority::Haute, Priority::Critique})
+        if (std::string(priorityName(p)).starts_with(key))
+            return static_cast<int>(p);
+    return -1;
+}
+
+// État d'exécution d'un programme, tel qu'affiché au pupitre et au terminal.
+std::string programState(const Simulation& sim, PowerSystem s)
+{
+    const ResourceGrid& r = sim.resources();
+    if (!sim.energy().enabled(s))
+        return "arrêté";
+    if (r.cpuDemand(s) <= 0.f && r.memory(s) <= 0.f)
+        return "inactif";
+    if (r.speed(s) < 0.999f)
+        return "ralenti " + std::to_string(static_cast<int>(r.speed(s) * 100.f)) + " %";
+    return "actif";
+}
 
 std::string durationText(float seconds)
 {
@@ -1121,6 +1168,76 @@ int findPowerSystem(const std::string& key)
 }
 } // namespace
 
+void App::printResources()
+{
+    const ResourceGrid& r = m_sim.resources();
+    const ResourceParams& p = r.params();
+    print(LogKind::Ok, "Mémoire : " + formatMemory(r.memoryUsed()) + " / " + formatMemory(r.memoryCapacity()) + " (" +
+                           std::to_string(static_cast<int>(r.memoryRatio() * 100.f)) + " %) — " +
+                           formatMemory(r.memoryFree()) + " libres");
+    print(LogKind::Info, "  réservée : noyau " + formatMemory(p.memNoyau) + ", Lyoko " + formatMemory(p.memLyoko) +
+                             " · programmes " + formatMemory(r.memoryPrograms()));
+    print(r.saturated() ? LogKind::Warn : LogKind::Ok,
+          "Calcul : " + std::to_string(static_cast<int>(r.cpuLoad() * 100.f)) + " % — demande " +
+              formatCpu(r.cpuDemandTotal()) + " / " + formatCpu(r.cpuCapacity()) +
+              (r.saturated() ? " (saturé : programmes non prioritaires ralentis)" : ""));
+    for (PowerSystem s : ShownSystems)
+    {
+        const std::string name = padRight(powerSystemName(s), 16);
+        std::string mem = formatMemory(r.memory(s) + (s == PowerSystem::Noyau ? r.memoryReserved() : 0.f));
+        mem.insert(0, mem.size() < 7 ? 7 - mem.size() : 0, ' ');
+        const std::string cpu = padRight(formatCpu(r.cpu(s)) + " / " + formatCpu(r.cpuDemand(s)), 17);
+        const std::string state = programState(m_sim, s);
+        print(state == "arrêté" || state.starts_with("ralenti") ? LogKind::Warn : LogKind::Info,
+              "  " + name + " " + mem + "   " + cpu + "  " + priorityName(r.priority(s)) + ", " + state);
+    }
+    print(LogKind::Dim, "  Retour vers le passé : pic de " + formatMemory(p.memReturnToPast) +
+                            " pendant son calcul (critique)");
+}
+
+void App::executeResources(const std::vector<std::string>& args)
+{
+    if (args.size() == 1 || is(args[1], {"etat", "rapport", "detail", "liste"}))
+    {
+        printResources();
+        return;
+    }
+    const std::string& verb = args[1];
+    if (is(verb, {"liberer", "economie", "eco"}))
+    {
+        m_sim.economyMode();
+        return;
+    }
+    const bool stop = is(verb, {"arreter", "stop", "tuer", "kill", "couper", "supprimer"});
+    const bool start = is(verb, {"lancer", "demarrer", "start", "activer"});
+    const bool prio = is(verb, {"priorite", "prio"});
+    if (!stop && !start && !prio)
+    {
+        print(LogKind::Warn, "Usage : ressources [etat | lancer <prog> | arreter <prog> | priorite <prog> "
+                             "<haute|normale|basse> | liberer]");
+        return;
+    }
+    const int s = args.size() > 2 ? findPowerSystem(args[2]) : -1;
+    if (s < 0)
+    {
+        print(LogKind::Warn, "Programme inconnu : atelier, holomap, superscan, scanners, vehicules, "
+                             "lyokoguerriers, noyau.");
+        return;
+    }
+    if (!prio)
+    {
+        m_sim.setPower(static_cast<PowerSystem>(s), start);
+        return;
+    }
+    const int level = args.size() > 3 ? findPriority(args[3]) : -1;
+    if (level < 0)
+    {
+        print(LogKind::Warn, "Priorité attendue : haute, normale ou basse.");
+        return;
+    }
+    m_sim.setPriority(static_cast<PowerSystem>(s), static_cast<Priority>(level));
+}
+
 void App::printEnergy()
 {
     const EnergyGrid& e = m_sim.energy();
@@ -1130,8 +1247,7 @@ void App::printEnergy()
                              formatPower(e.consumption()) + " · bilan " + formatPower(e.balance(), true));
     for (PowerSystem s : ShownSystems)
     {
-        std::string name = powerSystemName(s);
-        name.resize(std::max<std::size_t>(name.size(), 16), ' ');
+        const std::string name = padRight(powerSystemName(s), 16);
         std::string kw = formatPower(e.load(s));
         kw.insert(0, kw.size() < 8 ? 8 - kw.size() : 0, ' ');
         const std::string tag = powerSystemEssential(s) ? "essentiel" : e.enabled(s) ? "sous tension" : "HORS TENSION";
@@ -1165,7 +1281,7 @@ void App::executeEnergy(const std::vector<std::string>& args)
     const int s = args.size() > 2 ? findPowerSystem(args[2]) : -1;
     if (s < 0)
     {
-        print(LogKind::Warn, "Système inconnu. Non essentiels : holomap, superscan, scanners.");
+        print(LogKind::Warn, "Système inconnu. Non essentiels : holomap, superscan, scanners, atelier.");
         return;
     }
     m_sim.setPower(static_cast<PowerSystem>(s), on);
@@ -1222,8 +1338,9 @@ void App::printHelp(const std::string& topic)
             "  energie couper <système>        met hors tension un système non essentiel",
             "  energie activer <système>       le remet sous tension",
             "  energie economie                coupe tous les systèmes non essentiels inutilisés",
-            "  systèmes non essentiels : holomap (carte), superscan, scanners (veille ; transferts impossibles)",
-            "Réserve vide : délestage automatique (superscan, holomap, scanners, véhicules sans risque).",
+            "  systèmes non essentiels : holomap (carte), superscan, scanners (veille ; transferts impossibles),",
+            "    atelier (programme de Jérémie, arrêté au démarrage)",
+            "Réserve vide : délestage automatique (atelier, superscan, holomap, scanners, véhicules sans risque).",
             "  Toujours garantis : noyau, maintien sur Lyoko, dévirtualisation de sécurité, RVLP d'urgence.",
         };
         for (const char* l : lines)
@@ -1231,6 +1348,28 @@ void App::printHelp(const std::string& topic)
         print(LogKind::Info, "  coûts ponctuels : virtualisation " + formatEnergy(p.costVirtualization) + ", véhicule " +
                                  formatEnergy(p.costVehicleVirtualization) + ", superscan " +
                                  formatEnergy(p.costSuperscan) + ", RVLP " + formatEnergy(p.costReturnToPast));
+        return;
+    }
+    if (is(topic, {"ressources", "ressource", "memoire", "cpu", "programmes"}))
+    {
+        const ResourceParams& p = m_sim.resources().params();
+        const char* lines[] = {
+            "Ressources informatiques — mémoire vive (Mo) et puissance de calcul (UC) des programmes :",
+            "  ressources                      mémoire, charge de calcul, programmes (priorité, état)",
+            "  ressources arreter <prog>       arrête un programme non essentiel et libère sa mémoire",
+            "  ressources lancer <prog>        le lance (refusé si la mémoire libre ne suffit pas)",
+            "  ressources priorite <prog> <p>  priorité haute, normale ou basse (critique : fixe)",
+            "  ressources liberer              arrête tous les programmes non essentiels inutilisés",
+            "  programmes : atelier, holomap, superscan, scanners, vehicules ; critiques : noyau,",
+            "    lyokoguerriers (maintien et dévirtualisation), rvlp",
+            "Mémoire pleine : transfert, véhicule, superscan ou RVLP refusés (le motif s'affiche).",
+            "Calcul saturé : les programmes de basse priorité ralentissent ; chacun garde un minimum.",
+            "  Toujours garantis : noyau, Lyoko, dévirtualisation de sécurité, RVLP d'urgence.",
+        };
+        for (const char* l : lines)
+            print(l[0] == ' ' ? LogKind::Info : LogKind::Ok, l);
+        print(LogKind::Info, "  capacités : " + formatMemory(p.memory) + ", " + formatCpu(p.cpu) + " ; atelier " +
+                                 formatMemory(p.memAtelier) + " et " + formatCpu(p.cpuAtelier));
         return;
     }
     if (topic == "ordres" || topic == "ordre" || topic == "jeu")
@@ -1268,6 +1407,7 @@ void App::printHelp(const std::string& topic)
         "  statut                          points de vie, ordres et capacités",
         "  vehicule [<v> [nom]]            véhicules : état / virtualisation (« aide vehicules »)",
         "  energie [couper|activer <s>]    réserve, bilan, systèmes (« aide energie »)",
+        "  ressources [arreter|lancer <p>] mémoire, calcul, programmes (« aide ressources »)",
         "  pause | vitesse <1-4> | effacer | quitter | xana [territoire] (test)",
         "Tapez « aide ordres » pour diriger l'équipe sur Lyoko.",
     };
@@ -1429,7 +1569,8 @@ void App::render(sf::RenderTarget& t)
     drawMap(t);
     drawWarriors(t);
 
-    const sf::FloatRect consoleRect({10.f, 652.f}, {1180.f, 238.f});
+    const sf::FloatRect consoleRect({10.f, 652.f}, {800.f, 238.f});
+    drawResources(t);
     drawEnergy(t);
     drawPanel(t, consoleRect, "TERMINAL DE COMMANDE", theme::Cyan);
     m_console.draw(t, m_font, {{consoleRect.position.x + 6.f, consoleRect.position.y + 30.f},
@@ -1692,10 +1833,77 @@ void App::drawEnergy(sf::RenderTarget& t)
     {
         int off = 0;
         for (PowerSystem s : ShownSystems)
-            off += !e.enabled(s);
+            off += !e.enabled(s) && powerSystemDefaultOn(s); // l'atelier arrêté est l'état normal
         t.draw(text(off ? std::to_string(off) + " système(s) hors tension" : "Systèmes nominaux", 12,
                     off ? theme::Orange : alpha(theme::Green, 0.8f), {x, y}));
     }
+}
+
+void App::drawResources(sf::RenderTarget& t)
+{
+    const ResourceGrid& r = m_sim.resources();
+    const ResourceParams& p = r.params();
+    const float mr = r.memoryRatio();
+    const bool memFull = mr >= p.memoryAlert, cpuFull = r.saturated();
+    const bool blink = std::fmod(m_realTime, 1.f) < 0.6f;
+    const sf::FloatRect panel({820.f, 652.f}, {370.f, 238.f});
+    drawPanel(t, panel, "RESSOURCES", memFull ? theme::Red : cpuFull ? theme::Orange : theme::Cyan);
+    const float x = panel.position.x + 12.f, w = panel.size.x - 24.f;
+    float y = panel.position.y + 30.f;
+    const auto right = [&](const std::string& s, unsigned size, sf::Color c, float yy)
+    { t.draw(text(s, size, c, {x + w - gfx::u8(s).getSize() * size * 0.6f, yy})); };
+
+    // Mémoire : totale, utilisée, disponible, et ce qui est réservé.
+    const sf::Color mc = memFull ? theme::Red : mr >= p.memoryAlert - 0.15f ? theme::Orange : theme::Green;
+    t.draw(text("Mémoire", 12, theme::Dim, {x, y}));
+    right(formatMemory(r.memoryUsed()) + " / " + formatMemory(r.memoryCapacity()), 12, theme::White, y);
+    y += 17.f;
+    drawBar(t, {{x, y}, {w - 46.f, 14.f}}, std::min(1.f, mr), mc, 24);
+    t.draw(text(std::to_string(static_cast<int>(mr * 100.f)) + " %", 13, mc, {x + w - 40.f, y - 1.f}, true));
+    y += 19.f;
+    t.draw(text("Réservé " + formatMemory(r.memoryReserved()) + " · progr. " + formatMemory(r.memoryPrograms()) +
+                    " · libre " + formatMemory(r.memoryFree()),
+                11, alpha(mc, 0.85f), {x, y}));
+    y += 18.f;
+
+    // Calcul : charge globale et demande.
+    const sf::Color cc = cpuFull ? theme::Orange : theme::Green;
+    t.draw(text("Calcul", 12, theme::Dim, {x, y}));
+    right("demande " + formatCpu(r.cpuDemandTotal()) + " / " + formatCpu(r.cpuCapacity()), 12,
+          cpuFull ? theme::Orange : theme::White, y);
+    y += 17.f;
+    drawBar(t, {{x, y}, {w - 46.f, 14.f}}, std::min(1.f, r.cpuLoad()), cc, 24);
+    t.draw(text(std::to_string(static_cast<int>(r.cpuLoad() * 100.f)) + " %", 13, cc, {x + w - 40.f, y - 1.f}, true));
+    y += 21.f;
+
+    // Programmes : mémoire, calcul attribué, priorité, état d'exécution.
+    for (PowerSystem s : ShownSystems)
+    {
+        const std::string state = programState(m_sim, s);
+        const bool off = state == "arrêté", slow = state.starts_with("ralenti");
+        const sf::Color c = off ? theme::Dim : theme::White;
+        t.draw(text(s == PowerSystem::Noyau ? "Noyau et Lyoko" : powerSystemName(s), 11, alpha(c, 0.9f), {x, y}));
+        const std::string mem = formatMemory(r.memory(s) + (s == PowerSystem::Noyau ? r.memoryReserved() : 0.f));
+        t.draw(text(mem, 11, off ? theme::Dim : theme::Cyan, {x + 150.f - mem.size() * 6.6f, y}));
+        t.draw(text(formatCpu(r.cpu(s)), 11, slow ? theme::Orange : off ? theme::Dim : theme::Cyan, {x + 160.f, y}));
+        t.draw(text(priorityShort(r.priority(s)), 10, r.priority(s) == Priority::Critique ? theme::Dim : theme::White,
+                    {x + 228.f, y + 1.f}));
+        t.draw(text(state, 11, off ? theme::Orange : slow ? theme::Orange : alpha(theme::Green, 0.85f),
+                    {x + 258.f, y}));
+        y += 13.f;
+    }
+
+    // Alertes de saturation.
+    y = panel.position.y + panel.size.y - 22.f;
+    if (memFull)
+    {
+        if (blink)
+            t.draw(text("MÉMOIRE SATURÉE", 13, theme::Red, {x, y}, true));
+    }
+    else if (cpuFull)
+        t.draw(text("Calcul saturé : ralentissements", 12, theme::Orange, {x, y}));
+    else
+        t.draw(text("Ressources nominales", 12, alpha(theme::Green, 0.8f), {x, y}));
 }
 
 void App::drawMonster(sf::RenderTarget& t, const Monster& m, sf::Vector2f p) const
