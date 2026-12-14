@@ -134,13 +134,35 @@ void Sector::buildTerrain(const std::vector<float>& relief)
     const TerritoryProfile prof = territoryProfile(m_territory);
     m_terrain = Terrain(W, H);
     m_terrain.setRelief(relief);
+    std::vector<float> top(W * H, 0.f);
+    for (int i = 0; i < W * H; ++i)
+        top[i] = prof.baseAltitude + relief[i] * prof.amplitude;
+    // Limitation de pente : on abaisse les sols jusqu'à ce que deux cases voisines
+    // praticables ne diffèrent jamais de plus de MaxStep (marge pour les arrondis).
+    // L'équivalence avec l'ancienne grille 2D est ainsi garantie pour toute graine.
+    constexpr float Slope = Terrain::MaxStep - 0.01f;
+    for (bool changed = true; changed;)
+    {
+        changed = false;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+            {
+                if (!m_walk[y * W + x])
+                    continue;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx)
+                        if ((dx || dy) && walkable({x + dx, y + dy}) &&
+                            top[y * W + x] > top[(y + dy) * W + x + dx] + Slope)
+                        {
+                            top[y * W + x] = top[(y + dy) * W + x + dx] + Slope;
+                            changed = true;
+                        }
+            }
+    }
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x)
             if (m_walk[y * W + x])
-            {
-                const float top = prof.baseAltitude + relief[y * W + x] * prof.amplitude;
-                m_terrain.addSpan({x, y}, {top - prof.thickness, top, true});
-            }
+                m_terrain.addSpan({x, y}, {top[y * W + x] - prof.thickness, top[y * W + x], true});
 
     // Forêt : grands arbres plantés dans le vide en bordure des chemins. Ce sont des
     // obstacles pleins dont la canopée surplombe les chemins (sans les bloquer).
@@ -285,6 +307,14 @@ std::vector<Vec2i> Sector::path(Vec2i from, Vec2i to) const
     for (const auto& n : nodes)
         out.push_back(n.cell);
     return out;
+}
+
+void Sector::debugSetTerrain(Terrain t)
+{
+    m_terrain = std::move(t);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            m_walk[y * W + x] = m_terrain.levels({x, y}) > 0 ? 1 : 0;
 }
 
 float Sector::altitude(Vec2i c) const

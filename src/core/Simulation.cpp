@@ -845,7 +845,8 @@ void Simulation::moveAlong(Body& b, const Sector& s, Vec2i target, float speed, 
                 // Navigation 3D : départ et arrivée sur le niveau le plus proche de l'altitude actuelle.
                 const Terrain& t = s.terrain();
                 const Vec2i from = s.walkable(here) ? here : s.nearestWalkable(here);
-                b.path = t.path({from, t.levelNear(from, b.alt)}, {target, t.levelNear(target, b.alt)});
+                const NavNode start = b.node.cell == from ? b.node : NavNode{from, t.levelNear(from, b.alt)};
+                b.path = t.path(start, {target, t.levelNear(target, b.alt)});
             }
         }
         while (step > 0.f && !b.path.empty())
@@ -857,12 +858,16 @@ void Simulation::moveAlong(Body& b, const Sector& s, Vec2i target, float speed, 
             {
                 b.pos = next;
                 step -= len;
+                b.node = b.path.front();
                 b.path.erase(b.path.begin());
             }
             else
             {
                 b.pos += d / len * step;
                 step = 0.f;
+                // Entré dans la case du prochain maillon : on est sur le niveau prévu.
+                if (util::cellOf(b.pos) == b.path.front().cell)
+                    b.node = b.path.front();
             }
         }
         if (b.path.empty() && util::cellOf(b.pos) == target)
@@ -885,8 +890,17 @@ void Simulation::settle(Body& b, bool flying) const
     const Sector& s = *m_sectors[b.sector];
     if (flying)
         b.alt = s.terrain().overflightBase(b.pos) + FlightHeight;
-    else if (const auto g = s.terrain().groundBelow(b.pos, b.alt))
-        b.alt = *g;
+    else
+    {
+        // Au sol : le niveau prévu par l'itinéraire fait foi ; sinon (poussé, posé...),
+        // le niveau le plus proche de l'altitude actuelle.
+        const Terrain& t = s.terrain();
+        const Vec2i c = util::cellOf(b.pos);
+        if (b.node.cell != c || !t.surface(b.node))
+            b.node = {c, t.levelNear(c, b.alt)};
+        if (const auto g = t.surface(b.node))
+            b.alt = *g;
+    }
 }
 
 void Simulation::moveTo(Warrior& w, Vec2i target, float dt)

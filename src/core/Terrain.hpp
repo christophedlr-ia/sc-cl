@@ -108,6 +108,10 @@ private:
     bool reachable(float from, float to) const { return to - from <= MaxStep && from - to <= MaxDrop; }
     // La colonne `c` a-t-elle un sol atteignable depuis l'altitude `from` ?
     bool hasStepTo(Vec2i c, float from) const;
+    // Le corps peut-il passer verticalement de `from` à `to` dans la colonne `c` (en gardant
+    // Clearance au-dessus de la tête) sans traverser d'autre tranche que son sol `own` dans
+    // cette colonne (sol de départ ou d'arrivée) ?
+    bool verticalFree(Vec2i c, float from, float to, float own) const;
 
     int m_w = 0, m_h = 0;
     std::vector<std::vector<Span>> m_columns;

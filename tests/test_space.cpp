@@ -366,3 +366,74 @@ TEST_CASE("Les volants survolent le relief et la mer numérique")
     w.run(a.abilityDuration + 0.2f);
     CHECK(a.alt == doctest::Approx(s.altitude(util::cellOf(a.pos))));
 }
+
+// --- Non-régression (revue Codex de la PR #3) ---
+
+TEST_CASE("On ne traverse pas le tablier continu d'un pont pour descendre")
+{
+    Terrain t(2, 1);
+    for (int x = 0; x < 2; ++x)
+    {
+        t.addSpan({x, 0}, {0.f, 1.f, true});
+        t.addSpan({x, 0}, {3.5f, 4.f, true});
+    }
+    t.finalize();
+    CHECK_FALSE(t.canStep({{0, 0}, 1}, {{1, 0}, 0}));
+    CHECK(t.path({{0, 0}, 1}, {{1, 0}, 0}).empty());
+    CHECK(t.canStep({{0, 0}, 1}, {{1, 0}, 1})); // on reste sur le pont
+    CHECK(t.canStep({{0, 0}, 0}, {{1, 0}, 0})); // ou dessous
+}
+
+TEST_CASE("Le personnage garde le niveau prévu par son itinéraire")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    // Corniche (z = 4) → sol bas (z = 0) sous une plateforme haute (6,5..7) → sol bas.
+    Terrain t(Sector::W, Sector::H);
+    t.addSpan({10, 10}, {3.f, 4.f, true});
+    t.addSpan({11, 10}, {-1.f, 0.f, true});
+    t.addSpan({11, 10}, {6.5f, 7.f, true});
+    t.addSpan({12, 10}, {-1.f, 0.f, true});
+    t.finalize();
+    sim.sector(1).debugSetTerrain(std::move(t));
+    REQUIRE(sim.sector(1).walkable({11, 10}));
+
+    sim.debugPlace(Ulrich, 1, {10, 10});
+    const Warrior& u = sim.warriors()[Ulrich];
+    CHECK(u.alt == doctest::Approx(4.f));
+    REQUIRE(sim.order(Ulrich, {OrderType::Move, {12, 10}}) != OrderResult::Refused);
+    float highest = -1.f;
+    for (int i = 0; i < 120; ++i)
+    {
+        w.run(1.f / 60.f);
+        if (util::cellOf(u.pos).x >= 11)
+            highest = std::max(highest, u.alt);
+    }
+    CHECK(util::cellOf(u.pos) == Vec2i{12, 10});
+    CHECK(highest == doctest::Approx(0.f)); // jamais téléporté sur la plateforme à 7
+}
+
+TEST_CASE("Le relief généré respecte MaxStep pour toute graine (Montagne 203)")
+{
+    const Sector m(Territory::Montagne, 203u);
+    Rng rng(5u);
+    for (int i = 0; i < 40; ++i)
+    {
+        const Vec2i a = m.randomWalkableNear(rng, m.arrival(), 0.f, 60.f);
+        const Vec2i b = m.randomWalkableNear(rng, {82, 19}, 0.f, 6.f);
+        CHECK(m.path(a, b) == referencePath(m, a, b));
+    }
+    CHECK(m.path({82, 19}, {83, 20}) == referencePath(m, {82, 19}, {83, 20}));
+    for (std::uint32_t seed = 1; seed < 400; ++seed)
+    {
+        const Sector s(Territory::Montagne, seed);
+        for (int y = 1; y < Sector::H - 1; ++y)
+            for (int x = 1; x < Sector::W - 1; ++x)
+                if (s.walkable({x, y}))
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx)
+                            if (s.walkable({x + dx, y + dy}) &&
+                                std::abs(s.altitude({x + dx, y + dy}) - s.altitude({x, y})) > Terrain::MaxStep)
+                                FAIL("pente trop forte, graine " << seed);
+    }
+}

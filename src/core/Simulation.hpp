@@ -87,6 +87,7 @@ struct Warrior
     float alt = 0.f;        // altitude des pieds (modèle 3D) ; voir worldPos()
     Vec2f facing{1.f, 0.f}; // direction du regard (horizontale, normée) : vue subjective
     std::vector<NavNode> path;
+    NavNode node;           // nœud de navigation où il se tient (niveau prévu par l'itinéraire)
     Vec2i pathGoal{-1, -1};
     bool pathFlying = false;
     float lp = 100.f;
@@ -133,6 +134,7 @@ struct Monster
     Vec2f facing{1.f, 0.f};
     Vec2i home{};
     std::vector<NavNode> path;
+    NavNode node;
     Vec2i pathGoal{-1, -1};
     bool pathFlying = false;
     float hp = 0.f;

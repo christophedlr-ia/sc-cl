@@ -76,6 +76,8 @@ public:
     // Case praticable aléatoire à une distance [rmin, rmax] de `around`.
     Vec2i randomWalkableNear(Rng& rng, Vec2i around, float rmin, float rmax) const;
     Vec2i nearestWalkable(Vec2i c) const;
+    // Remplace le modèle 3D (tests, futurs éditeurs) et recalcule l'empreinte 2D.
+    void debugSetTerrain(Terrain t);
     int walkableCount() const;
 
 private:

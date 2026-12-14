@@ -49,6 +49,12 @@ Pourquoi des colonnes de tranches plutôt qu'un maillage ou des voxels :
 `Sector::buildTerrain` élève chaque case praticable en une plateforme :
 `top = baseAltitude + relief × amplitude`, avec une épaisseur fixée par territoire
 (`territoryProfile()` : la Montagne est haute et accidentée, la Banquise basse et plate).
+Une **limitation de pente** abaisse ensuite les sols jusqu'à ce que deux voisines praticables
+ne diffèrent jamais de plus de `MaxStep`. Sans elle, certaines graines (Montagne 203)
+dépassaient la limite et changeaient les chemins ; avec elle, l'équivalence avec l'ancienne
+grille est garantie pour toute graine, et pas seulement pour les graines testées.
+`Sector::debugSetTerrain` permet aux tests (et à un futur éditeur) d'imposer un modèle ;
+l'empreinte 2D est alors recalculée.
 En Forêt, les arbres (auparavant tirés par le peintre SFML) sont des obstacles du modèle.
 
 `Sector::walkable()` reste la projection vue de dessus du modèle (« une colonne
@@ -63,7 +69,10 @@ Un test vérifie qu'elle coïncide avec `Terrain::levels(c) > 0`.
 - **Arêtes** : 8 voisins. On peut monter d'au plus `MaxStep` (marche, rampe) et descendre
   d'au plus `MaxDrop` (saut). Le graphe est donc **orienté** : on peut sauter d'un pont,
   pas y grimper. Comme en 2D, on ne coupe pas les coins : les deux cases orthogonales
-  doivent offrir un appui atteignable.
+  doivent offrir un appui atteignable. Le passage vertical d'un niveau à l'autre doit être
+  libre dans les deux colonnes, sans traverser d'autre tranche que le sol de départ ou
+  d'arrivée et en gardant `Clearance` au-dessus de la tête. On ne peut pas, par exemple,
+  « descendre » à travers le tablier continu d'un pont (`Terrain::verticalFree`).
 - **Coût** : la distance horizontale seule. La verticale *contraint* sans *pénaliser*.
   C'est ce qui garantit, sur un territoire à un seul niveau, des chemins identiques à ceux
   de l'ancien A* 2D. Les nœuds sont numérotés dans l'ordre des cases, ce qui donne les
@@ -72,9 +81,12 @@ Un test vérifie qu'elle coïncide avec `Terrain::levels(c) > 0`.
 - **Entités** : `Warrior::path` et `Monster::path` sont des `std::vector<NavNode>`.
   `Simulation::moveAlong` est un modèle de fonction commun aux deux. Le départ et
   l'arrivée se font sur le niveau le plus proche de l'altitude courante.
+- **Nœud courant** : `node` est le `NavNode` sur lequel se tient l'entité. Il est mis à jour
+  dès qu'elle entre dans la case du maillon suivant de son itinéraire, si bien que le
+  niveau prévu par l'A* fait foi.
 - **Altitude** : après chaque pas de simulation, `Simulation::settle` recale `alt`.
-  - Au sol, sur le niveau le plus proche de l'altitude précédente, ce qui reste continu
-    sur un pont ou dessous.
+  - Au sol, sur la surface de `node`. Si l'entité a été déplacée hors itinéraire (posée,
+    repoussée), c'est le niveau le plus proche de son altitude actuelle.
   - En vol (Frelions, Aelita avec ses ailes), à `FlightHeight` au-dessus de
     `overflightBase()`, c'est-à-dire du sol le plus haut ou de la mer numérique.
 - **Regard** : `facing`, unitaire et horizontal, suit la direction du dernier

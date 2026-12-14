@@ -125,6 +125,18 @@ bool Terrain::hasStepTo(Vec2i c, float from) const
     return false;
 }
 
+bool Terrain::verticalFree(Vec2i c, float from, float to, float own) const
+{
+    const float lo = std::min(from, to), hi = std::max(from, to) + Clearance;
+    for (const Span& s : column(c))
+    {
+        const bool ownFloor = s.walkable && std::abs(s.top - own) < 1e-4f;
+        if (!ownFloor && s.bottom < hi - 1e-4f && s.top > lo + 1e-4f)
+            return false;
+    }
+    return true;
+}
+
 bool Terrain::canStep(NavNode a, NavNode b) const
 {
     const int ia = nodeId(a), ib = nodeId(b);
@@ -134,7 +146,11 @@ bool Terrain::canStep(NavNode a, NavNode b) const
     if (std::abs(dx) > 1 || std::abs(dy) > 1 || (!dx && !dy))
         return false;
     const float from = m_nodes[ia].top;
-    if (!reachable(from, m_nodes[ib].top))
+    const float to = m_nodes[ib].top;
+    if (!reachable(from, to))
+        return false;
+    // Rien ne doit barrer le mouvement vertical (tablier de pont continu...), ni au départ ni à l'arrivée.
+    if (!verticalFree(a.cell, from, to, from) || !verticalFree(b.cell, from, to, to))
         return false;
     // Pas de raccourci en coin : les deux cases orthogonales doivent offrir un appui.
     if (dx && dy && (!hasStepTo({a.cell.x + dx, a.cell.y}, from) || !hasStepTo({a.cell.x, a.cell.y + dy}, from)))
