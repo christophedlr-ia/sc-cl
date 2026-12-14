@@ -367,6 +367,8 @@ public:
     std::vector<Monster>& debugMonsters() { return m_monsters; }
     // Rôles redistribués selon la stratégie courante (après des debugSpawn, par exemple).
     void debugXanaReplan() { applyPlan(); }
+    // Place d'un encercleur autour du groupe (rang parmi les survivants ; diagnostic et tests).
+    Vec2i encirclePlace(const Monster& m) const;
     void setChatter(bool enabled) { m_chatter = enabled; }
     // Pose directement un véhicule actif (altitude : sol, ou croisière pour un volant si alt < 0).
     void debugPlaceVehicle(int vehicle, int sector, Vec2i cell, float alt = -1.f);

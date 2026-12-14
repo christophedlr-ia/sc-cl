@@ -238,12 +238,24 @@ void Simulation::reviewStrategy()
     if (why.empty())
         return;
 
-    const Strategy next = chooseStrategy(m_xana.scores, m_xanaRng, p);
+    // Une stratégie sans objet ne peut pas se succéder à elle-même (sinon un regroupement expiré, encore
+    // bien noté, durerait indéfiniment) ; à défaut d'autre option, retour à la défense classique.
+    std::array<float, StrategyCount> candidates = m_xana.scores;
+    if (obsolete && !firstSight)
+    {
+        candidates[cur] = 0.f;
+        if (*std::max_element(candidates.begin(), candidates.end()) <= 0.f)
+            candidates[static_cast<int>(Strategy::Classique)] = 1.f;
+    }
+    const Strategy next = chooseStrategy(candidates, m_xanaRng, p);
     if (next == m_xana.strategy && !firstSight)
     {
         if (ineffective)
         {
-            // Aucune meilleure option : on persiste, mais le bilan repart de zéro.
+            // Aucune meilleure option : on persiste, mais le bilan repart de zéro. L'intervalle écoulé
+            // est d'abord versé à la mémoire, comme lors d'un changement (rendement par stratégie).
+            m_xana.record.gain[cur] += effectiveness(s, p);
+            m_xana.record.time[cur] += m_xana.strategyTime;
             m_xana.strategyTime = 0.f;
             m_xana.damageDealt = 0.f;
             m_xana.monstersLost = 0;
@@ -576,6 +588,27 @@ bool Simulation::visibleTo(const Monster& m, int i, float radius) const
            util::dist(w.pos, m.pos) <= radius;
 }
 
+Vec2i Simulation::encirclePlace(const Monster& m) const
+{
+    // Place autour du groupe, du côté opposé à la tour d'abord pour couper la retraite. Le rang parmi
+    // les encercleurs survivants (et non l'indice initial) garde des places distinctes et régulières
+    // même après une perte.
+    const Situation sit = perceive();
+    const Vec2f c = groupCenter(sit);
+    const Vec2f towerPos = util::center(m_sectors[m.sector]->towers()[m_attack.tower].cell);
+    const float base = std::atan2(c.y - towerPos.y, c.x - towerPos.x);
+    int rank = 0, total = 0;
+    for (const auto& o : m_monsters)
+        if (o.role == MonsterRole::Encerclement && o.sector == m.sector && o.hp > 0.f)
+        {
+            ++total;
+            if (o.slot < m.slot)
+                ++rank;
+        }
+    const float ang = base + 2.f * Pi * static_cast<float>(rank) / static_cast<float>(std::max(1, total));
+    return util::cellOf(c + Vec2f{std::cos(ang), std::sin(ang)} * xanaParams().encircleRadius);
+}
+
 int Simulation::pickTarget(const Monster& m, float radius, int focus, bool nearTowerOnly) const
 {
     // Cibles réparties : Aelita reste la priorité de XANA, la cible désignée aussi, mais chaque
@@ -663,6 +696,36 @@ void Simulation::updateMonsterRole(Monster& m, float dt)
                 attack(i);
                 return;
             }
+    }
+
+    // Véhicule abandonné à portée et aucun Lyokoguerrier en vue : cible secondaire, quel que soit le rôle
+    // (même règle que le comportement historique, voir docs/VEHICULES.md).
+    {
+        bool warriorInSight = false;
+        for (int i = 0; i < 4 && !warriorInSight; ++i)
+            warriorInSight = visibleTo(m, i, p.sight);
+        if (!warriorInSight)
+        {
+            int vehicle = -1;
+            float best = p.sight;
+            for (int vi = 0; vi < VehicleCount; ++vi)
+            {
+                const Vehicle& v = m_vehicles[vi];
+                if (v.state != VehicleState::Actif || v.sector != m.sector || !v.riders.empty())
+                    continue;
+                const float d = util::dist(v.pos, m.pos);
+                if (d <= best)
+                {
+                    best = d;
+                    vehicle = vi;
+                }
+            }
+            if (vehicle >= 0)
+            {
+                engage(m, -1, vehicle, dt);
+                return;
+            }
+        }
     }
 
     switch (m.role)
@@ -778,23 +841,12 @@ void Simulation::updateMonsterRole(Monster& m, float dt)
                     go(util::cellOf(groupCenter(sit)), 1.f);
                 return;
             }
-            // Place autour du groupe, du côté opposé à la tour d'abord pour couper la retraite.
             int total = 0, ready = 0;
-            const Vec2f c = groupCenter(sit);
-            const Vec2f towerPos = util::center(s.towers()[m_attack.tower].cell);
-            const float base = std::atan2(c.y - towerPos.y, c.x - towerPos.x);
-            auto slotCell = [&](int slot, int n)
-            {
-                const float ang = base + 2.f * Pi * static_cast<float>(slot) / static_cast<float>(std::max(1, n));
-                return util::cellOf(c + Vec2f{std::cos(ang), std::sin(ang)} * p.encircleRadius);
-            };
-            for (const auto& o : m_monsters)
-                if (o.role == MonsterRole::Encerclement && o.sector == m.sector && o.hp > 0.f)
-                    ++total;
             for (const auto& o : m_monsters)
                 if (o.role == MonsterRole::Encerclement && o.sector == m.sector && o.hp > 0.f)
                 {
-                    const Vec2i cell = slotCell(o.slot, total);
+                    ++total;
+                    const Vec2i cell = encirclePlace(o);
                     const Vec2i dest = monsterSpec(o.type).flying ? cell : s.nearestWalkable(cell);
                     if (util::dist(util::center(dest), o.pos) < 2.5f)
                         ++ready;
@@ -806,7 +858,7 @@ void Simulation::updateMonsterRole(Monster& m, float dt)
                 xanaNote("assaut coordonné (" + std::to_string(ready) + "/" + std::to_string(total) + " en place)");
             }
             if (!selfDefense())
-                go(slotCell(m.slot, total), 1.f);
+                go(encirclePlace(m), 1.f);
             return;
         }
         case MonsterRole::Regroupement:

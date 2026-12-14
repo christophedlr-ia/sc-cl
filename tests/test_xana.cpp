@@ -729,3 +729,105 @@ TEST_CASE("Déterminisme : même graine, mêmes décisions de XANA")
     CHECK(a == b);
     CHECK_FALSE(a.empty());
 }
+
+// --- Non-régression (revue Codex de la PR #7) ---
+
+TEST_CASE("Repli expiré : jamais reconduit, même s'il reste le mieux noté")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    const int sector = 2;
+    sim.forceAttack(sector);
+    // Deux survivants sur six, renforts disponibles, un guerrier en pleine forme : le repli reste bien noté.
+    auto& ms = sim.debugMonsters();
+    int alive = 0;
+    for (auto& m : ms)
+        if (m.sector == sector && ++alive > 2)
+            m.hp = 0.f;
+    sim.debugXana().initialMonsters = 6;
+    sim.debugPlace(Odd, sector, nearTower(sim, 4.f, 8.f));
+    sim.debugXana().sighted = true;
+    sim.debugXanaStrategy(Strategy::Repli);
+    const Situation s = sim.perceive();
+    REQUIRE(score(scoreStrategies(s, sim.xanaMemory(), P, static_cast<int>(Strategy::Repli), {}), Strategy::Repli) > 0.f);
+    for (int i = 0; i < 30 * static_cast<int>(P.regroupTime + 2 * P.reviewInterval); ++i)
+    {
+        sim.warriors()[Odd].lp = 100.f;
+        for (auto& m : sim.debugMonsters())
+            if (m.hp > 0.f)
+                m.hp = 1e6f; // les survivants tiennent : le repli reste bien noté jusqu'au bout
+        w.run(1.f / 30.f, 1.f / 30.f);
+    }
+    CHECK(sim.xana().strategy != Strategy::Repli);
+    CHECK(sim.perceive().monsters == 2);
+}
+
+TEST_CASE("Stratégie inefficace reconduite : l'intervalle écoulé est versé à la mémoire")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    const int sector = 2;
+    sim.forceAttack(sector);
+    sim.debugPlace(Odd, sector, nearTower(sim, 4.f, 8.f));
+    sim.debugXana().sighted = true;
+    sim.debugXanaStrategy(Strategy::Classique);
+    // Seule option possible (aucun renfort, aucune autre stratégie applicable) et bilan négatif.
+    sim.debugXana().waves = P.maxWaves;
+    sim.debugXana().strategyTime = P.minDwell;
+    sim.debugXana().monstersLost = 1;
+    sim.debugXana().reviewTimer = 0.f;
+    for (auto& m : sim.debugMonsters())
+        m.stun = 5.f; // pas de dégâts pendant la révision
+    w.run(1.f / 30.f, 1.f / 30.f);
+    const auto& r = sim.xana().record;
+    const int c = static_cast<int>(Strategy::Classique);
+    if (sim.xana().strategy == Strategy::Classique)
+    {
+        CHECK(r.time[c] >= P.minDwell);
+        CHECK(r.gain[c] <= -P.lossWeight + 1e-3f);
+    }
+    else // XANA a changé de plan : adoptStrategy a fait le même versement
+        CHECK(r.time[c] >= P.minDwell);
+}
+
+TEST_CASE("Un véhicule abandonné reste une cible pour les monstres engagés par XANA")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    const int sector = 3;
+    sim.forceAttack(sector);
+    const Vec2i a = sim.sector(sector).arrival();
+    sim.debugPlaceVehicle(Bike, sector, a);
+    sim.debugSpawn(MonsterType::Blok, sector, sim.sector(sector).randomWalkableNear(sim.rng(), a, 3.f, 5.f));
+    sim.debugXanaReplan();
+    REQUIRE(sim.monsters().back().role != MonsterRole::Libre);
+    REQUIRE(w.runUntil([&] { return sim.vehicle(Bike).hp < sim.vehicle(Bike).spec().maxHp; }, 30.f));
+}
+
+TEST_CASE("Encerclement : après une perte, les survivants gardent des places distinctes et régulières")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    const int sector = 1;
+    sim.forceAttack(sector);
+    const Vec2i spot = sim.sector(sector).arrival();
+    sim.debugPlace(Ulrich, sector, spot);
+    sim.debugPlace(Yumi, sector, spot);
+    for (int i = 0; i < 4; ++i)
+        sim.debugSpawn(MonsterType::Kankrelat, sector, sim.sector(sector).randomWalkableNear(sim.rng(), spot, 14.f, 18.f));
+    sim.debugXanaStrategy(Strategy::Encerclement);
+    std::vector<Monster*> enc;
+    for (auto& m : sim.debugMonsters())
+        if (m.role == MonsterRole::Encerclement)
+            enc.push_back(&m);
+    REQUIRE(enc.size() >= 3);
+    std::sort(enc.begin(), enc.end(), [](Monster* a, Monster* b) { return a->slot < b->slot; });
+    enc[1]->hp = 0.f; // un encercleur tombe pendant la formation
+    std::vector<Vec2i> places;
+    for (Monster* m : enc)
+        if (m->hp > 0.f)
+            places.push_back(sim.encirclePlace(*m));
+    for (std::size_t i = 0; i < places.size(); ++i)
+        for (std::size_t j = i + 1; j < places.size(); ++j)
+            CHECK(places[i] != places[j]);
+}

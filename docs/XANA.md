@@ -54,6 +54,8 @@ absurde.
     − 20 × monstres perdus. Elle est alors notée comme échouée ;
   - cède la place à une **occasion nettement plus favorable** : après 12 s, un score supérieur de plus de
     40 %.
+- Une stratégie sans objet n'est jamais reconduite (à défaut d'autre option : défense classique). Une
+  stratégie inefficace mais sans alternative est reconduite, et son bilan est d'abord versé à la mémoire.
 - **Au plus 3 changements par attaque.** Une stratégie abandonnée garde 40 % de son score jusqu'à la fin de
   l'attaque, ce qui évite les allers-retours.
 - Lors d'un nouveau plan, les monstres gardent autant que possible leur rôle et leur itinéraire en cours.
@@ -83,6 +85,8 @@ Règles communes :
 - **Priorité stratégique** : Aelita aux abords de la tour attire tous les monstres qui la voient, sauf les
   harceleurs, les poursuivants et les intercepteurs déjà lancés sur un véhicule.
 - **Légitime défense** : tout monstre riposte quand un guerrier est à moins de 3,5 cases.
+- **Véhicule abandonné** : sans Lyokoguerrier en vue, tout monstre engage un véhicule vide à portée
+  (même règle qu'hors attaque).
 - **Répartition des cibles** : au plus 3 monstres par Lyokoguerrier (4 pour Aelita). Chaque assaillant déjà
   engagé ajoute une pénalité de distance de 4 cases (`pickTarget`). Les monstres ne poursuivent donc jamais
   tous la même cible.
@@ -121,7 +125,7 @@ Repère mesuré par une sonde (200 graines × 8 attaques, équipe complète en a
 immédiat) :
 - les attaques sont déjouées dans les mêmes proportions qu'avant (75 %) ;
 - les dégâts reçus par l'équipe progressent au fil des attaques, à mesure que la mémoire se remplit
-  (environ 59 PV à la première attaque, 190 à la huitième) ;
+  (environ 58 PV à la première attaque, 175 à la huitième) ;
 - ils restent inférieurs à ceux de l'ancienne horde (environ −40 %), qui submergeait la cible la plus
   proche avec tous ses monstres.
 
