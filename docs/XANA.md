@@ -77,7 +77,7 @@ type pour chaque rôle :
 | Embuscade | immobile sur un poste d'itinéraire ; le groupe se déclenche ensemble quand un guerrier passe à 8 cases ou dépasse le poste vers la tour (piège refermé par l'arrière) |
 | Diversion | harcèle les gardes d'Aelita à distance de tir, en reculant à l'écart d'elle |
 | Poursuite | traque la cible désignée ; si elle disparaît, reprend la proie vulnérable du moment |
-| Interception | vise le point où le véhicule va passer, puis l'engage |
+| Interception | vise le point où le véhicule va passer, puis l'engage ; si l'appareil disparaît, reprend le véhicule occupé restant |
 | Encerclement | occupe sa place sur le cercle ; attaque au signal (60 % en place ou délai de 6 s) |
 | Regroupement | rallie le point de regroupement en défendant ses abords |
 

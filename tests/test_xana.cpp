@@ -12,6 +12,7 @@ namespace
 {
 constexpr int Aelita = 0, Ulrich = 1, Yumi = 2, Odd = 3;
 constexpr int Bike = static_cast<int>(VehicleType::Overbike);
+constexpr int Board = static_cast<int>(VehicleType::Overboard);
 const XanaParams& P = xanaParams();
 
 float score(const std::array<float, StrategyCount>& s, Strategy st)
@@ -876,4 +877,32 @@ TEST_CASE("Défense : en regagnant son poste, un défenseur riposte à bout port
     sim.debugXana().sighted = true;
     w.run(1.f / 30.f, 1.f / 30.f);
     CHECK(def->target == Yumi);
+}
+
+TEST_CASE("Interception : le véhicule visé disparu, les intercepteurs reprennent l'appareil occupé restant")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    const int sector = 1;
+    sim.forceAttack(sector);
+    const Vec2i a = sim.sector(sector).arrival();
+    sim.debugPlace(Ulrich, sector, a);
+    sim.debugPlace(Odd, sector, a);
+    sim.debugPlaceVehicle(Bike, sector, a);
+    sim.debugPlaceVehicle(Board, sector, a);
+    sim.debugBoard(Ulrich, Bike);
+    sim.debugBoard(Odd, Board);
+    sim.debugXanaStrategy(Strategy::Interception);
+    sim.debugXana().sighted = true;
+    REQUIRE(monstersWith(sim, MonsterRole::Interception) >= 1);
+    for (const auto& m : sim.monsters())
+        if (m.role == MonsterRole::Interception)
+            REQUIRE(m.focusVehicle == Bike);
+    // L'Overbike est détruit ; l'Overboard d'Odd reste en jeu (l'interception garde son objet).
+    sim.debugHitVehicle(Bike, 1e6f);
+    REQUIRE(sim.vehicle(Bike).state != VehicleState::Actif);
+    w.run(1.f / 30.f, 1.f / 30.f);
+    for (const auto& m : sim.monsters())
+        if (m.role == MonsterRole::Interception)
+            CHECK(m.focusVehicle == Board);
 }

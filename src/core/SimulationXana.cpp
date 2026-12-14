@@ -808,6 +808,12 @@ void Simulation::updateMonsterRole(Monster& m, float dt)
             return;
         case MonsterRole::Interception:
         {
+            // Appareil visé détruit ou retiré (ou posture préventive) : on reprend le véhicule occupé du
+            // moment, sans attendre un nouveau plan.
+            auto valid = [&](int v)
+            { return v >= 0 && m_vehicles[v].state == VehicleState::Actif && m_vehicles[v].sector == m.sector; };
+            if (!valid(m.focusVehicle))
+                m.focusVehicle = movingVehicle(perceive());
             const int vi = m.focusVehicle;
             if (vi >= 0 && m_vehicles[vi].state == VehicleState::Actif && m_vehicles[vi].sector == m.sector)
             {
