@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <random>
 #include <string>
 #include <vector>
 
@@ -22,13 +21,13 @@ sf::Image paintSector(const Sector& s)
     const sf::Color rim = gfx::toSf(territoryAccent(s.territory()));
 
     auto cellWalk = [&s](int x, int y) -> float { return s.walkable({x, y}) ? 1.f : 0.f; };
-    auto heightAt = [&s](float x, float y)
+    auto heightAt = [&terrain = s.terrain()](float x, float y)
     {
         // Interpolation bilinéaire du relief : évite l'effet d'escalier par case.
         const int xi = static_cast<int>(std::floor(x)), yi = static_cast<int>(std::floor(y));
         const float tx = x - xi, ty = y - yi;
-        return std::lerp(std::lerp(s.height(xi, yi), s.height(xi + 1, yi), tx),
-                         std::lerp(s.height(xi, yi + 1), s.height(xi + 1, yi + 1), tx), ty);
+        return std::lerp(std::lerp(terrain.relief(xi, yi), terrain.relief(xi + 1, yi), tx),
+                         std::lerp(terrain.relief(xi, yi + 1), terrain.relief(xi + 1, yi + 1), tx), ty);
     };
 
     for (unsigned py = 0; py < ph; ++py)
@@ -91,51 +90,29 @@ sf::Image paintSector(const Sector& s)
             image.setPixel({px, py}, c);
         }
 
-    // Forêt : grands arbres dont la canopée surplombe les chemins (non praticables).
-    if (s.territory() == Territory::Foret)
+    // Obstacles du modèle 3D (arbres de la forêt) vus de dessus : leur canopée surplombe
+    // les chemins. Projection orthogonale : seule la position horizontale compte.
+    for (const Obstacle& o : s.terrain().obstacles())
     {
-        std::mt19937 g(s.seed() + 77u);
-        std::uniform_int_distribution<int> rx(0, W - 1), ry(0, H - 1);
-        std::vector<sf::Vector2f> trees;
-        for (int i = 0; i < 4000 && trees.size() < 140; ++i)
-        {
-            const Vec2i c{rx(g), ry(g)};
-            if (s.walkable(c))
-                continue;
-            bool nearPath = false;
-            for (int dy = -2; dy <= 2 && !nearPath; ++dy)
-                for (int dx = -2; dx <= 2 && !nearPath; ++dx)
-                    nearPath = s.walkable({c.x + dx, c.y + dy});
-            if (!nearPath)
-                continue;
-            const sf::Vector2f p{(c.x + 0.5f) * CellPx, (c.y + 0.5f) * CellPx};
-            bool tooClose = false;
-            for (const auto& t : trees)
-                tooClose |= std::hypot(t.x - p.x, t.y - p.y) < 24.f;
-            if (!tooClose)
-                trees.push_back(p);
-        }
-        for (const auto& t : trees)
-        {
-            const float r = 9.f + (util::hash(std::to_string(t.x + t.y * 1000)) % 6);
-            for (int dy = -int(r) - 2; dy <= int(r) + 2; ++dy)
-                for (int dx = -int(r) - 2; dx <= int(r) + 2; ++dx)
-                {
-                    const int px = int(t.x) + dx, py = int(t.y) + dy;
-                    if (px < 0 || py < 0 || px >= int(pw) || py >= int(ph))
-                        continue;
-                    const float d = std::sqrt(float(dx * dx + dy * dy));
-                    const float wob = (fine.value(px * 0.3f, py * 0.3f) - 0.5f) * 3.f;
-                    if (d > r + wob)
-                        continue;
-                    // Canopée éclairée par le haut-gauche.
-                    const float light = std::clamp(1.f - ((dx + dy) / (r * 2.f)), 0.3f, 1.4f);
-                    sf::Color c = gfx::scale(gfx::mix({20, 70, 34}, {60, 130, 60}, light * 0.6f), light);
-                    if (d > r + wob - 1.5f)
-                        c = {140, 255, 150};
-                    image.setPixel({unsigned(px), unsigned(py)}, c);
-                }
-        }
+        const sf::Vector2f t{(o.cell.x + 0.5f) * CellPx, (o.cell.y + 0.5f) * CellPx};
+        const float r = std::round(o.radius * CellPx);
+        for (int dy = -int(r) - 2; dy <= int(r) + 2; ++dy)
+            for (int dx = -int(r) - 2; dx <= int(r) + 2; ++dx)
+            {
+                const int px = int(t.x) + dx, py = int(t.y) + dy;
+                if (px < 0 || py < 0 || px >= int(pw) || py >= int(ph))
+                    continue;
+                const float d = std::sqrt(float(dx * dx + dy * dy));
+                const float wob = (fine.value(px * 0.3f, py * 0.3f) - 0.5f) * 3.f;
+                if (d > r + wob)
+                    continue;
+                // Canopée éclairée par le haut-gauche.
+                const float light = std::clamp(1.f - ((dx + dy) / (r * 2.f)), 0.3f, 1.4f);
+                sf::Color c = gfx::scale(gfx::mix({20, 70, 34}, {60, 130, 60}, light * 0.6f), light);
+                if (d > r + wob - 1.5f)
+                    c = {140, 255, 150};
+                image.setPixel({unsigned(px), unsigned(py)}, c);
+            }
     }
     return image;
 }

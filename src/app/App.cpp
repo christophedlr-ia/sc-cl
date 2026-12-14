@@ -182,6 +182,7 @@ App::App(const Options& opt) : m_opt(opt), m_sim(worldSeed(opt))
     if (!bold || !m_fontBold.openFromFile(*bold))
         (void)m_fontBold.openFromFile(*regular);
 
+    m_mapCamera = Camera::plan({MapOrigin.x, MapOrigin.y}, Cell);
     m_sim.setLogger([this](LogKind k, const std::string& s) { print(k, s); });
     m_sim.setSpeaker(
         [this](int w, const std::string& s)
@@ -337,12 +338,16 @@ std::optional<Vec2f> App::mapCell(sf::Vector2f p) const
 {
     if (!m_mapRect.contains(p))
         return std::nullopt;
-    return Vec2f{(p.x - MapOrigin.x) / Cell, (p.y - MapOrigin.y) / Cell};
+    const auto g = m_mapCamera.pickPlane({p.x, p.y});
+    if (!g)
+        return std::nullopt;
+    return Vec2f{g->x, g->y};
 }
 
-sf::Vector2f App::toScreen(Vec2f cell) const
+sf::Vector2f App::toScreen(Vec3f world) const
 {
-    return MapOrigin + gfx::toSf(cell) * Cell;
+    const auto s = m_mapCamera.project(world);
+    return s ? gfx::toSf(s->pos) : sf::Vector2f{-1e4f, -1e4f}; // hors champ
 }
 
 void App::handleEvent(const sf::Event& e, sf::RenderWindow& window)
@@ -1437,7 +1442,7 @@ void App::drawMap(sf::RenderTarget& t)
     if (visible)
         for (const auto& m : m_sim.monsters())
             if (m.sector == si)
-                drawMonster(t, m, toScreen(m.pos));
+                drawMonster(t, m, toScreen(worldPos(m)));
 
     // Lyokoguerriers : marqueurs en losange avec initiale.
     for (std::size_t i = 0; i < m_sim.warriors().size(); ++i)
@@ -1445,7 +1450,7 @@ void App::drawMap(sf::RenderTarget& t)
         const Warrior& w = m_sim.warriors()[i];
         if (w.state != WState::Lyoko || w.sector != si)
             continue;
-        const sf::Vector2f p = toScreen(w.pos);
+        const sf::Vector2f p = toScreen(worldPos(w));
         const sf::Color col = gfx::toSf(w.color);
         const bool active = w.abilityTime > 0.f;
 
@@ -1523,7 +1528,7 @@ void App::drawMap(sf::RenderTarget& t)
     {
         const Vec2i c = util::cellOf(*m_hover);
         sf::RectangleShape h({Cell, Cell});
-        h.setPosition(toScreen({float(c.x), float(c.y)}));
+        h.setPosition(toScreen(Vec2f{float(c.x), float(c.y)}));
         h.setFillColor(sf::Color::Transparent);
         h.setOutlineThickness(1.f);
         h.setOutlineColor(alpha(theme::White, 0.7f));
@@ -1554,7 +1559,7 @@ void App::drawOrders(sf::RenderTarget& t, int si)
         const sf::Color col = gfx::toSf(w.color);
         const bool sel = isSelected(static_cast<int>(i));
         const float a = sel ? 0.9f : 0.45f;
-        const sf::Vector2f p = toScreen(w.pos);
+        const sf::Vector2f p = toScreen(worldPos(w));
 
         // Itinéraire en pointillés lumineux qui défilent.
         if (!w.path.empty())
@@ -1563,7 +1568,8 @@ void App::drawOrders(sf::RenderTarget& t, int si)
             float travelled = 0.f;
             for (const auto& c : w.path)
             {
-                const sf::Vector2f q = toScreen(util::center(c));
+                const float z = m_sim.sector(w.sector).terrain().surface(c).value_or(Terrain::SeaLevel);
+                const sf::Vector2f q = toScreen(util::lift(util::center(c.cell), z));
                 dashedLine(t, prev, q, sel ? 2.f : 1.5f, alpha(col, a), 5.f, travelled - m_realTime * 20.f);
                 travelled += (q - prev).length();
                 prev = q;
@@ -1587,8 +1593,8 @@ void App::drawOrders(sf::RenderTarget& t, int si)
             case OrderType::Escort:
             {
                 const Warrior& ally = m_sim.warriors()[o.ally];
-                dashedLine(t, p, toScreen(ally.pos), 1.5f, alpha(col, a * 0.8f), 3.f, 0.f);
-                dashedRing(t, toScreen(ally.pos), 22.f, 1.5f, alpha(col, a), m_realTime * 0.8f, 6);
+                dashedLine(t, p, toScreen(worldPos(ally)), 1.5f, alpha(col, a * 0.8f), 3.f, 0.f);
+                dashedRing(t, toScreen(worldPos(ally)), 22.f, 1.5f, alpha(col, a), m_realTime * 0.8f, 6);
                 break;
             }
             case OrderType::Defend:
@@ -1613,7 +1619,7 @@ void App::drawOrders(sf::RenderTarget& t, int si)
         const int target = o.type == OrderType::Attack ? o.monster : w.engaged;
         if (const Monster* m = m_sim.monster(target); m && m->sector == si && sectorVisible(si))
         {
-            const sf::Vector2f mp = toScreen(m->pos);
+            const sf::Vector2f mp = toScreen(worldPos(*m));
             dashedLine(t, p, mp, 1.5f, alpha(col, a * 0.7f), 4.f, m_realTime * 30.f);
             dashedRing(t, mp, 15.f, 2.f, alpha(col, a), m_realTime * 3.f, 4);
         }
@@ -1626,7 +1632,7 @@ void App::drawOrders(sf::RenderTarget& t, int si)
             {
                 const Warrior& w = m_sim.warriors()[m.target];
                 if (util::dist(w.pos, m.pos) <= monsterSpec(m.type).range * 1.2f)
-                    dashedLine(t, toScreen(m.pos), toScreen(w.pos), 1.f, {255, 60, 60, 90}, 3.f, 0.f);
+                    dashedLine(t, toScreen(worldPos(m)), toScreen(worldPos(w)), 1.f, {255, 60, 60, 90}, 3.f, 0.f);
             }
 }
 
@@ -1646,7 +1652,7 @@ void App::drawBubbles(sf::RenderTarget& t, int si)
         }
         sf::Text tx = text(s, 12, alpha(theme::White, a), {}, false);
         const auto b = tx.getLocalBounds();
-        sf::Vector2f p = toScreen(w.pos) + sf::Vector2f{14.f, -40.f};
+        sf::Vector2f p = toScreen(worldPos(w)) + sf::Vector2f{14.f, -40.f};
         p.x = std::clamp(p.x, m_mapRect.position.x + 4.f, m_mapRect.position.x + m_mapRect.size.x - b.size.x - 12.f);
         p.y = std::max(p.y, m_mapRect.position.y + 14.f);
         for (bool moved = true; moved;)
@@ -1667,7 +1673,7 @@ void App::drawBubbles(sf::RenderTarget& t, int si)
         box.setOutlineThickness(1.5f);
         box.setOutlineColor(gfx::toSf(w.color, static_cast<std::uint8_t>(255 * a)));
         t.draw(box);
-        thickLine(t, toScreen(w.pos) + sf::Vector2f{6.f, -8.f}, p + sf::Vector2f{4.f, b.size.y + 6.f}, 1.5f,
+        thickLine(t, toScreen(worldPos(w)) + sf::Vector2f{6.f, -8.f}, p + sf::Vector2f{4.f, b.size.y + 6.f}, 1.5f,
                   gfx::toSf(w.color, static_cast<std::uint8_t>(255 * a)));
         tx.setPosition(p);
         t.draw(tx);

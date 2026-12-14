@@ -19,7 +19,12 @@ Les visuels restent originaux : Lyokoguerriers = marqueurs/fiches, monstres = gl
 ## Architecture
 - `src/core/` (bibliothèque `sc_core`, **sans SFML**, testée) :
   - `Util` : `Vec2i`/`Vec2f`/`Rgb` maison, `Rng` (une instance par simulation → déterminisme), `fold` (accents).
-  - `Noise`, `Sector` (grille 96×60, tours, arrivée, A* sans coupe de coin, `randomWalkableNear(rng, …)`).
+  - `Noise`, `Sector` (grille 96×60, tours, arrivée, `randomWalkableNear(rng, …)`) : forme générée en 2D
+    puis élevée en modèle 3D (`terrain()`) ; `walkable()` = projection vue de dessus, en cache.
+  - `Terrain` : modèle 3D (colonnes de tranches `Span` : plateformes, obstacles, plusieurs niveaux),
+    navigation A* sur `NavNode{cell, level}` (`MaxStep`, `MaxDrop`, `Clearance`, coût horizontal).
+  - `Camera` : projection Plan (carte 2D actuelle) ou perspective (caméra libre / vue subjective).
+    Pas de moteur 3D : voir `docs/ARCHITECTURE-3D.md`.
   - `Voice` : répliques ORIGINALES par personnage et événement (`{nom}`, `{cible}` substitués).
   - `Simulation` : pipeline de virtualisation (3 scanners + file), ordres (`Auto/Move/Tower/Attack/Escort/
     Defend/Retreat`), évaluation du danger d'un ordre (`threatAt`, protestation de Yumi/Ulrich, parfois Odd),
@@ -27,8 +32,9 @@ Les visuels restent originaux : Lyokoguerriers = marqueurs/fiches, monstres = gl
     XANA, superscan, code Lyoko, RVLP. Sorties via `Logger` (journal) et `Speaker` (répliques).
     Index fixes des guerriers : 0 Aelita, 1 Ulrich, 2 Yumi, 3 Odd. Hooks de test : `debugPlace`, `debugSpawn`,
     `debugSetNextAttack`.
-- `src/app/` (SFML) : `SectorPainter` (texture procédurale d'un territoire), `Console`, `Gfx` (conversions),
-  `App` (fenêtre 1600×900 logique, commandes, souris, rendu des itinéraires/cibles/bulles).
+- `src/app/` (SFML) : `SectorPainter` (texture procédurale d'un territoire, lit relief + obstacles du modèle),
+  `Console`, `Gfx` (conversions), `App` (fenêtre 1600×900 logique, commandes, souris, rendu des
+  itinéraires/cibles/bulles ; positions projetées par `m_mapCamera` via `toScreen(worldPos(…))`).
 - `tests/` : doctest ; `Helpers.hpp` fournit `TestWorld` (journal/répliques capturés, `runUntil`).
 
 ## Conventions
@@ -36,6 +42,10 @@ Les visuels restent originaux : Lyokoguerriers = marqueurs/fiches, monstres = gl
 - Les monstres ne s'affichent que si la tour est localisée ou qu'un guerrier est sur le territoire.
 - Grammaire des ordres : « <noms> <verbe> [args] » ou « <verbe> » appliqué à la sélection.
 - Toute nouvelle logique de jeu va dans `core` avec un test ; `app` ne fait qu'afficher/traduire les entrées.
+- Repère 3D : x est, y sud, z altitude, 1 unité = 1 case. Les entités ont `pos` (2D) + `alt` + `facing` ;
+  `Simulation::settle` recale l'altitude à chaque pas. Les chemins sont des `std::vector<NavNode>`.
+- Non-régression visuelle : comparer avec `cmp` les captures (`--screenshot`) avant/après une modification
+  de structure ; elles sont déterministes à graine et script identiques.
 
 ## Workflow Git (demandé par l'utilisateur)
 - Travailler sur des branches, jamais directement sur `main` ; ouvrir une PR avec `gh`.

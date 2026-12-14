@@ -44,6 +44,18 @@ Rgb territoryAccent(Territory t)
     return {};
 }
 
+TerritoryProfile territoryProfile(Territory t)
+{
+    switch (t)
+    {
+        case Territory::Foret: return {6.f, 3.f, 2.f};
+        case Territory::Montagne: return {10.f, 6.f, 4.f};
+        case Territory::Desert: return {8.f, 4.f, 3.f};
+        case Territory::Banquise: return {5.f, 1.5f, 1.5f};
+    }
+    return {6.f, 3.f, 2.f};
+}
+
 Sector::Sector(Territory t, std::uint32_t seed) : m_territory(t), m_seed(seed)
 {
     generateShape();
@@ -60,7 +72,7 @@ void Sector::generateShape()
     const Noise n(m_seed);
     const Noise warp(m_seed * 7u + 13u);
     std::vector<float> field(W * H);
-    m_height.assign(W * H, 0.f);
+    std::vector<float> relief(W * H, 0.f);
 
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x)
@@ -89,7 +101,7 @@ void Sector::generateShape()
                     break;
             }
             field[y * W + x] = v - fall;
-            m_height[y * W + x] = n.fbm(x * 0.08f + 100.f, y * 0.08f, 4);
+            relief[y * W + x] = n.fbm(x * 0.08f + 100.f, y * 0.08f, 4);
         }
 
     // Seuil choisi par quantile pour obtenir une surface praticable raisonnable.
@@ -111,6 +123,58 @@ void Sector::generateShape()
         if (count > W * H * 0.26f)
             break;
     }
+    buildTerrain(relief);
+}
+
+void Sector::buildTerrain(const std::vector<float>& relief)
+{
+    // Chaque case praticable devient une plateforme dont le sol suit le relief.
+    // L'empreinte 2D (m_walk) est un seul niveau : les écarts entre voisins restent sous
+    // Terrain::MaxStep (vérifié par les tests), donc la navigation 3D équivaut à l'ancienne grille.
+    const TerritoryProfile prof = territoryProfile(m_territory);
+    m_terrain = Terrain(W, H);
+    m_terrain.setRelief(relief);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            if (m_walk[y * W + x])
+            {
+                const float top = prof.baseAltitude + relief[y * W + x] * prof.amplitude;
+                m_terrain.addSpan({x, y}, {top - prof.thickness, top, true});
+            }
+
+    // Forêt : grands arbres plantés dans le vide en bordure des chemins. Ce sont des
+    // obstacles pleins dont la canopée surplombe les chemins (sans les bloquer).
+    if (m_territory == Territory::Foret)
+    {
+        std::mt19937 g(m_seed + 77u);
+        std::uniform_int_distribution<int> rx(0, W - 1), ry(0, H - 1);
+        std::vector<Vec2i> trees;
+        for (int i = 0; i < 4000 && trees.size() < 140; ++i)
+        {
+            const Vec2i c{rx(g), ry(g)};
+            if (walkable(c))
+                continue;
+            bool nearPath = false;
+            for (int dy = -2; dy <= 2 && !nearPath; ++dy)
+                for (int dx = -2; dx <= 2 && !nearPath; ++dx)
+                    nearPath = walkable({c.x + dx, c.y + dy});
+            if (!nearPath)
+                continue;
+            bool tooClose = false; // moins de 24 px à l'échelle historique de 9 px par case
+            for (const auto& t : trees)
+                tooClose |= (t.x - c.x) * (t.x - c.x) + (t.y - c.y) * (t.y - c.y) <= 7;
+            if (tooClose)
+                continue;
+            trees.push_back(c);
+            // Rayon de canopée : formule historique (exprimée à 9 px par case) conservée
+            // pour que le rendu 2D reste identique.
+            const float px = (c.x + 0.5f) * 9.f, py = (c.y + 0.5f) * 9.f;
+            const float r = 9.f + static_cast<float>(util::hash(std::to_string(px + py * 1000)) % 6);
+            const float top = prof.baseAltitude + prof.amplitude + 10.f;
+            m_terrain.addObstacle({c, Terrain::SeaLevel - 6.f, top, r / 9.f});
+        }
+    }
+    m_terrain.finalize();
 }
 
 void Sector::keepLargestRegion()
@@ -215,53 +279,17 @@ void Sector::placeTowers()
 
 std::vector<Vec2i> Sector::path(Vec2i from, Vec2i to) const
 {
-    if (!walkable(from) || !walkable(to))
-        return {};
-    std::vector<float> g(W * H, 1e9f);
-    std::vector<int> parent(W * H, -1);
-    using Node = std::pair<float, int>;
-    std::priority_queue<Node, std::vector<Node>, std::greater<>> open;
-    const int start = from.y * W + from.x;
-    const int goal = to.y * W + to.x;
-    auto h = [&](int i) { return util::dist(Vec2f{float(i % W), float(i / W)}, Vec2f{float(to.x), float(to.y)}); };
-    g[start] = 0.f;
-    open.push({h(start), start});
-    while (!open.empty())
-    {
-        const auto [f, i] = open.top();
-        open.pop();
-        if (i == goal)
-            break;
-        if (f - h(i) > g[i] + 1e-3f)
-            continue;
-        const int x = i % W, y = i / W;
-        for (int dy = -1; dy <= 1; ++dy)
-            for (int dx = -1; dx <= 1; ++dx)
-            {
-                if (!dx && !dy)
-                    continue;
-                const Vec2i n{x + dx, y + dy};
-                if (!walkable(n))
-                    continue;
-                if (dx && dy && (!walkable({x + dx, y}) || !walkable({x, y + dy})))
-                    continue; // pas de raccourci en coin
-                const int j = n.y * W + n.x;
-                const float cost = g[i] + ((dx && dy) ? std::numbers::sqrt2_v<float> : 1.f);
-                if (cost < g[j])
-                {
-                    g[j] = cost;
-                    parent[j] = i;
-                    open.push({cost + h(j), j});
-                }
-            }
-    }
-    if (parent[goal] < 0 && goal != start)
-        return {};
+    const auto nodes = m_terrain.path({from, m_terrain.topLevel(from)}, {to, m_terrain.topLevel(to)});
     std::vector<Vec2i> out;
-    for (int i = goal; i != start; i = parent[i])
-        out.push_back({i % W, i / W});
-    std::reverse(out.begin(), out.end());
+    out.reserve(nodes.size());
+    for (const auto& n : nodes)
+        out.push_back(n.cell);
     return out;
+}
+
+float Sector::altitude(Vec2i c) const
+{
+    return m_terrain.surface({c, m_terrain.topLevel(c)}).value_or(Terrain::SeaLevel);
 }
 
 Vec2i Sector::nearestWalkable(Vec2i c) const
@@ -289,10 +317,6 @@ Vec2i Sector::randomWalkableNear(Rng& rng, Vec2i around, float rmin, float rmax)
     return nearestWalkable(around);
 }
 
-float Sector::height(int x, int y) const
-{
-    return m_height[std::clamp(y, 0, H - 1) * W + std::clamp(x, 0, W - 1)];
-}
 
 int Sector::walkableCount() const
 {

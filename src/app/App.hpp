@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Camera.hpp"
 #include "Console.hpp"
 #include "Simulation.hpp"
 
@@ -65,7 +66,9 @@ private:
     void drawMonster(sf::RenderTarget& t, const Monster& m, sf::Vector2f p) const;
     void drawBar(sf::RenderTarget& t, sf::FloatRect r, float ratio, sf::Color c, int segments = 0) const;
     sf::Text text(const std::string& s, unsigned size, sf::Color c, sf::Vector2f pos, bool bold = false) const;
-    sf::Vector2f toScreen(Vec2f cell) const;
+    // Projection du monde 3D vers l'écran par la caméra de la carte (vue de dessus).
+    sf::Vector2f toScreen(Vec3f world) const;
+    sf::Vector2f toScreen(Vec2f cell) const { return toScreen(util::lift(cell, 0.f)); }
     bool sectorVisible(int s) const;
     std::string orderLabel(const Warrior& w) const;
 
@@ -79,6 +82,7 @@ private:
     std::array<sf::FloatRect, TerritoryCount> m_thumbRects{};
     std::array<sf::FloatRect, 4> m_cardRects{};
     sf::FloatRect m_mapRect{};
+    Camera m_mapCamera; // caméra de la carte : Plan aujourd'hui, libre/subjective demain
     std::optional<Vec2f> m_hover; // case survolée sur la carte
 
     int m_view = 0;               // territoire affiché
