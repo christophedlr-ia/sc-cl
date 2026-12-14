@@ -164,6 +164,9 @@ bool Simulation::virtualizeVehicle(int vi, int near)
         alt = std::clamp(w.alt + 1.f, t.columnTop(c) + Terrain::FlightGap, spec.maxAltitude);
     }
 
+    if (!payEnergy(PowerSystem::Vehicules, m_energy.params().costVehicleVirtualization,
+                   std::string("virtualiser l'") + spec.name))
+        return false;
     v = Vehicle{};
     v.type = static_cast<VehicleType>(vi);
     v.state = VehicleState::Virtualisation;
@@ -179,6 +182,23 @@ bool Simulation::virtualizeVehicle(int vi, int near)
     return true;
 }
 
+bool Simulation::crewCanLeave(int vi, int* blocking) const
+{
+    const Vehicle& v = m_vehicles[vi];
+    if (!v.spec().flying || v.state != VehicleState::Actif)
+        return true;
+    const Terrain& t = m_sectors[v.sector]->terrain();
+    const bool ground = t.levelBelow(util::cellOf(v.pos), v.alt) >= 0;
+    for (int r : v.riders)
+        if (!ground && !wingsActive(m_warriors[r]))
+        {
+            if (blocking)
+                *blocking = r;
+            return false;
+        }
+    return true;
+}
+
 bool Simulation::devirtualizeVehicle(int vi)
 {
     if (vi < 0 || vi >= VehicleCount)
@@ -191,18 +211,11 @@ bool Simulation::devirtualizeVehicle(int vi)
         return false;
     }
     // Opération incohérente : larguer un équipage au-dessus de la mer numérique.
-    if (spec.flying && v.state == VehicleState::Actif)
+    if (int r = -1; !crewCanLeave(vi, &r))
     {
-        const Terrain& t = m_sectors[v.sector]->terrain();
-        const bool ground = t.levelBelow(util::cellOf(v.pos), v.alt) >= 0;
-        for (int r : v.riders)
-            if (!ground && !wingsActive(m_warriors[r]))
-            {
-                log(LogKind::Warn, "Dévirtualisation refusée : " + m_warriors[r].name +
-                                       " tomberait dans la mer numérique.");
-                say(r, VoiceEvent::NoGround, true);
-                return false;
-            }
+        log(LogKind::Warn, "Dévirtualisation refusée : " + m_warriors[r].name + " tomberait dans la mer numérique.");
+        say(r, VoiceEvent::NoGround, true);
+        return false;
     }
     const std::vector<int> riders = v.riders;
     v.riders.clear();

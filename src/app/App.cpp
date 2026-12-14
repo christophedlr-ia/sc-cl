@@ -591,7 +591,8 @@ std::vector<std::string> App::completionWords() const
             "odd",      "tous",        "effacer",   "pause",     "vitesse",   "xana",           "quitter",
             "va",       "tour",        "attaque",   "escorte",   "defends",   "repli",          "auto",
             "pouvoir",  "selection",   "ordres",    "arrivee",   "vehicule",  "vehicules",      "overbike",
-            "overboard", "overwing",   "embarque",  "debarque",  "etat"};
+            "overboard", "overwing",   "embarque",  "debarque",  "etat",      "energie",        "couper",
+            "activer",  "economie",    "holomap",   "scanners"};
 }
 
 std::vector<int> App::parseWarriors(const std::vector<std::string>& args, std::size_t from, int* sectorOut)
@@ -855,6 +856,8 @@ void App::execute(const std::string& line)
         m_quit = true;
     else if (cmd == "superscan" || cmd == "scan")
         m_sim.startScan();
+    else if (cmd == "energie" || cmd == "energy" || cmd == "nrj")
+        executeEnergy(args);
     else if (cmd == "selection" || cmd == "sel")
     {
         if (args.size() == 1)
@@ -1080,6 +1083,94 @@ bool App::executeVehicle(int v, const std::vector<std::string>& args, std::size_
     return true;
 }
 
+namespace
+{
+// Systèmes affichés dans le détail (le RVLP n'a pas de consommation continue).
+constexpr PowerSystem ShownSystems[] = {PowerSystem::Noyau,     PowerSystem::Lyokoguerriers, PowerSystem::Vehicules,
+                                        PowerSystem::Scanners,  PowerSystem::Superscan,      PowerSystem::Holomap};
+
+std::string durationText(float seconds)
+{
+    const int s = static_cast<int>(seconds);
+    if (s >= 3600)
+        return std::to_string(s / 3600) + " h " + std::to_string((s % 3600) / 60) + " min";
+    if (s >= 60)
+        return std::to_string(s / 60) + " min " + std::to_string(s % 60) + " s";
+    return std::to_string(s) + " s";
+}
+
+// Autonomie (bilan négatif) ou temps de recharge complète (bilan positif), en texte.
+std::string energyOutlook(const EnergyGrid& e)
+{
+    const float b = e.balance();
+    if (b < -1e-3f)
+        return e.reserve() <= 0.f ? "réserve vide" : "autonomie " + durationText(e.reserve() / -b);
+    if (b > 1e-3f && e.reserve() < e.capacity() - 0.5f)
+        return "pleine dans " + durationText((e.capacity() - e.reserve()) / b);
+    return e.reserve() >= e.capacity() - 0.5f ? "réserve pleine" : "stable";
+}
+
+int findPowerSystem(const std::string& key)
+{
+    if (key.size() < 3)
+        return -1;
+    for (int i = 0; i < PowerSystemCount; ++i)
+        if (std::string(powerSystemKey(static_cast<PowerSystem>(i))).starts_with(key))
+            return i;
+    return key.starts_with("scanner") ? static_cast<int>(PowerSystem::Scanners) : -1;
+}
+} // namespace
+
+void App::printEnergy()
+{
+    const EnergyGrid& e = m_sim.energy();
+    print(LogKind::Ok, "Énergie : " + formatEnergy(e.reserve()) + " / " + formatEnergy(e.capacity()) + " (" +
+                           std::to_string(static_cast<int>(e.ratio() * 100.f)) + " %) — " + energyOutlook(e));
+    print(LogKind::Info, "  production " + formatPower(e.production()) + " · consommation " +
+                             formatPower(e.consumption()) + " · bilan " + formatPower(e.balance(), true));
+    for (PowerSystem s : ShownSystems)
+    {
+        std::string name = powerSystemName(s);
+        name.resize(std::max<std::size_t>(name.size(), 16), ' ');
+        std::string kw = formatPower(e.load(s));
+        kw.insert(0, kw.size() < 8 ? 8 - kw.size() : 0, ' ');
+        const std::string tag = powerSystemEssential(s) ? "essentiel" : e.enabled(s) ? "sous tension" : "HORS TENSION";
+        print(e.enabled(s) ? LogKind::Info : LogKind::Warn,
+              "  " + name + " " + kw + "   cumul " + formatEnergy(e.consumed(s)) + "   [" + tag + "]");
+    }
+    print(LogKind::Dim, "  Retour vers le passé : cumul " + formatEnergy(e.consumed(PowerSystem::Rvlp)) +
+                            " (coût ponctuel " + formatEnergy(e.params().costReturnToPast) + ")");
+}
+
+void App::executeEnergy(const std::vector<std::string>& args)
+{
+    if (args.size() == 1 || is(args[1], {"etat", "rapport", "detail", "bilan"}))
+    {
+        printEnergy();
+        return;
+    }
+    const std::string& verb = args[1];
+    if (is(verb, {"economie", "eco"}))
+    {
+        m_sim.economyMode();
+        return;
+    }
+    const bool off = is(verb, {"couper", "off", "eteindre", "arreter"});
+    const bool on = is(verb, {"activer", "allumer", "on", "retablir"});
+    if (!off && !on)
+    {
+        print(LogKind::Warn, "Usage : energie [etat | couper <système> | activer <système> | economie]");
+        return;
+    }
+    const int s = args.size() > 2 ? findPowerSystem(args[2]) : -1;
+    if (s < 0)
+    {
+        print(LogKind::Warn, "Système inconnu. Non essentiels : holomap, superscan, scanners.");
+        return;
+    }
+    m_sim.setPower(static_cast<PowerSystem>(s), on);
+}
+
 void App::printVehicle(int v)
 {
     const Vehicle& veh = m_sim.vehicle(v);
@@ -1122,6 +1213,26 @@ void App::printHelp(const std::string& topic)
             print(l[0] == ' ' ? LogKind::Info : LogKind::Ok, l);
         return;
     }
+    if (topic == "energie" || topic == "energy")
+    {
+        const EnergyParams& p = m_sim.energy().params();
+        const char* lines[] = {
+            "Énergie du SuperCalculateur — réserve (kJ), production et consommations continues (kW) :",
+            "  energie                         rapport détaillé : réserve, bilan, consommation par système",
+            "  energie couper <système>        met hors tension un système non essentiel",
+            "  energie activer <système>       le remet sous tension",
+            "  energie economie                coupe tous les systèmes non essentiels inutilisés",
+            "  systèmes non essentiels : holomap (carte), superscan, scanners (veille ; transferts impossibles)",
+            "Réserve vide : délestage automatique (superscan, holomap, scanners, véhicules sans risque).",
+            "  Toujours garantis : noyau, maintien sur Lyoko, dévirtualisation de sécurité, RVLP d'urgence.",
+        };
+        for (const char* l : lines)
+            print(l[0] == ' ' ? LogKind::Info : LogKind::Ok, l);
+        print(LogKind::Info, "  coûts ponctuels : virtualisation " + formatEnergy(p.costVirtualization) + ", véhicule " +
+                                 formatEnergy(p.costVehicleVirtualization) + ", superscan " +
+                                 formatEnergy(p.costSuperscan) + ", RVLP " + formatEnergy(p.costReturnToPast));
+        return;
+    }
     if (topic == "ordres" || topic == "ordre" || topic == "jeu")
     {
         const char* lines[] = {
@@ -1156,6 +1267,7 @@ void App::printHelp(const std::string& topic)
         "  tours [territoire] | monstres   état des tours / monstres détectés (avec #id)",
         "  statut                          points de vie, ordres et capacités",
         "  vehicule [<v> [nom]]            véhicules : état / virtualisation (« aide vehicules »)",
+        "  energie [couper|activer <s>]    réserve, bilan, systèmes (« aide energie »)",
         "  pause | vitesse <1-4> | effacer | quitter | xana [territoire] (test)",
         "Tapez « aide ordres » pour diriger l'équipe sur Lyoko.",
     };
@@ -1317,7 +1429,8 @@ void App::render(sf::RenderTarget& t)
     drawMap(t);
     drawWarriors(t);
 
-    const sf::FloatRect consoleRect({10.f, 652.f}, {1580.f, 238.f});
+    const sf::FloatRect consoleRect({10.f, 652.f}, {1180.f, 238.f});
+    drawEnergy(t);
     drawPanel(t, consoleRect, "TERMINAL DE COMMANDE", theme::Cyan);
     m_console.draw(t, m_font, {{consoleRect.position.x + 6.f, consoleRect.position.y + 30.f},
                                {consoleRect.size.x - 12.f, consoleRect.size.y - 36.f}},
@@ -1499,7 +1612,9 @@ void App::drawThreat(sf::RenderTarget& t)
     y += 32.f;
 
     const ScanState& sc = m_sim.scan();
-    t.draw(text(sc.running ? "Superscan en cours..." : "Superscan : prêt", 12, sc.running ? theme::Cyan : theme::Dim, {x, y}));
+    const bool scanPowered = m_sim.energy().enabled(PowerSystem::Superscan);
+    t.draw(text(sc.running ? "Superscan en cours..." : scanPowered ? "Superscan : prêt" : "Superscan : hors tension", 12,
+                sc.running ? theme::Cyan : scanPowered ? theme::Dim : theme::Orange, {x, y}));
     y += 16.f;
     for (int i = 0; i < 4; ++i)
     {
@@ -1510,6 +1625,77 @@ void App::drawThreat(sf::RenderTarget& t)
     y += 20.f;
     t.draw(text("Attaques déjouées : " + std::to_string(m_sim.attacksFoiled()), 12, theme::Dim, {x, y}));
     t.draw(text("RVLP : " + std::to_string(m_sim.returnsToPast()), 12, theme::Dim, {x + 210.f, y}));
+}
+
+void App::drawEnergy(sf::RenderTarget& t)
+{
+    const EnergyGrid& e = m_sim.energy();
+    const EnergyParams& p = e.params();
+    const float r = e.ratio();
+    const bool critical = r < p.criticalThreshold, low = r < p.lowThreshold;
+    const bool blink = std::fmod(m_realTime, 1.f) < 0.6f;
+    const sf::FloatRect panel({1200.f, 652.f}, {390.f, 238.f});
+    drawPanel(t, panel, "ÉNERGIE", critical ? theme::Red : low ? theme::Orange : theme::Cyan);
+    const float x = panel.position.x + 12.f, w = panel.size.x - 24.f;
+    float y = panel.position.y + 30.f;
+
+    // Réserve.
+    const sf::Color level = critical ? theme::Red : low ? theme::Orange : theme::Green;
+    t.draw(text("Réserve", 12, theme::Dim, {x, y}));
+    const std::string amount = formatEnergy(e.reserve()) + " / " + formatEnergy(e.capacity());
+    t.draw(text(amount, 12, theme::White, {x + w - amount.size() * 7.2f + 8.f, y}));
+    y += 17.f;
+    drawBar(t, {{x, y}, {w - 46.f, 14.f}}, r, level, 24);
+    t.draw(text(std::to_string(static_cast<int>(r * 100.f)) + " %", 13, level, {x + w - 40.f, y - 1.f}, true));
+    y += 20.f;
+
+    // Bilan.
+    const float b = e.balance();
+    const sf::Color bc = b < -1e-3f ? theme::Orange : theme::Green;
+    t.draw(text("Prod. " + formatPower(e.production()), 12, theme::Green, {x, y}));
+    t.draw(text("Conso. " + formatPower(e.consumption()), 12, theme::Cyan, {x + 128.f, y}));
+    t.draw(text("Bilan " + formatPower(b, true), 12, bc, {x + 258.f, y}, true));
+    y += 16.f;
+    t.draw(text(energyOutlook(e), 11, alpha(bc, 0.85f), {x, y}));
+    y += 20.f;
+
+    // Détail par système : charge actuelle, part de la consommation, état.
+    const float total = std::max(1.f, e.consumption());
+    for (PowerSystem s : ShownSystems)
+    {
+        const bool powered = e.enabled(s);
+        const sf::Color c = powered ? theme::White : theme::Dim;
+        t.draw(text(powerSystemName(s), 11, alpha(c, 0.9f), {x, y}));
+        drawBar(t, {{x + 128.f, y + 2.f}, {120.f, 9.f}}, e.load(s) / total, alpha(theme::Cyan, powered ? 0.9f : 0.3f));
+        t.draw(text(powered ? formatPower(e.load(s)) : "coupé", 11, powered ? theme::Cyan : theme::Orange,
+                    {x + 258.f, y}));
+        if (powerSystemEssential(s))
+            t.draw(text("ess.", 10, theme::Dim, {x + w - 26.f, y + 1.f}));
+        y += 15.f;
+    }
+
+    // Alerte.
+    y = panel.position.y + panel.size.y - 22.f;
+    if (e.starved() || e.reserve() <= 0.f)
+    {
+        if (blink)
+            t.draw(text("RÉSERVE ÉPUISÉE : DÉLESTAGE", 13, theme::Red, {x, y}, true));
+    }
+    else if (critical)
+    {
+        if (blink)
+            t.draw(text("RÉSERVE CRITIQUE", 13, theme::Red, {x, y}, true));
+    }
+    else if (low)
+        t.draw(text("Réserve basse : « energie economie »", 12, theme::Orange, {x, y}));
+    else
+    {
+        int off = 0;
+        for (PowerSystem s : ShownSystems)
+            off += !e.enabled(s);
+        t.draw(text(off ? std::to_string(off) + " système(s) hors tension" : "Systèmes nominaux", 12,
+                    off ? theme::Orange : alpha(theme::Green, 0.8f), {x, y}));
+    }
 }
 
 void App::drawMonster(sf::RenderTarget& t, const Monster& m, sf::Vector2f p) const
@@ -1708,6 +1894,21 @@ void App::drawMap(sf::RenderTarget& t)
 
     const sf::Vector2f size{float(Sector::W * SectorCellPx), float(Sector::H * SectorCellPx)};
     m_mapRect = {MapOrigin, size};
+
+    // Holomap hors tension : plus de projection (ni survol ni clic sur la carte).
+    if (!m_sim.energy().enabled(PowerSystem::Holomap))
+    {
+        m_mapRect = {};
+        m_hover.reset();
+        sf::RectangleShape off(size);
+        off.setPosition(MapOrigin);
+        off.setFillColor({3, 10, 22});
+        t.draw(off);
+        const sf::Vector2f c = MapOrigin + size / 2.f;
+        t.draw(text("HOLOMAP HORS TENSION", 22, alpha(theme::Dim, 0.9f), {c.x - 130.f, c.y - 24.f}, true));
+        t.draw(text("« energie activer holomap » pour rétablir la projection", 13, theme::Dim, {c.x - 215.f, c.y + 10.f}));
+        return;
+    }
 
     // Mer numérique animée.
     sf::RectangleShape sea(size);

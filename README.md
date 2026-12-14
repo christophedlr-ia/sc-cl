@@ -13,6 +13,10 @@ Simulation (fan-made, non officielle) du pupitre de contrôle du SuperCalculateu
 - Les personnages réagissent : accusés de réception, refus (« sauter dans la mer numérique ? »),
   et mises en garde de Yumi ou Ulrich quand un ordre envoie quelqu'un au casse-pipe.
 - Itinéraires, destinations et cibles affichés sur la carte ; bulles de dialogue.
+- Énergie du SuperCalculateur : réserve, production, consommation par système, coûts ponctuels
+  (virtualisation, véhicules, superscan, RVLP), alertes, mode économie et délestage.
+  Commandes : `energie`, `energie couper|activer <système>`, `energie economie`, `aide energie`.
+  Voir [docs/ENERGIE.md](docs/ENERGIE.md).
 - Véhicules (Overbike, Overboard, Overwing) : virtualisation depuis le pupitre, embarquement / débarquement,
   pilotage, vol au-dessus du vide et des obstacles, combats, destruction et chutes, Aelita passagère.
   Commandes : `vehicule`, `<v> etat`, `<noms> embarque [<v>]`, `debarque`, `aide vehicules`.
@@ -44,6 +48,7 @@ SFML 3.1 et doctest sont téléchargés automatiquement (FetchContent). Il faut 
 | `vehicule [<v> [nom]]` | état des véhicules / virtualise `<v>` près de `<nom>` |
 | `<v> etat`, `<v> devirtualiser`, `<v> va <x> <y>`, `<v> debarque` | état, retrait, ordre au pilote, équipage à terre |
 | `<noms> embarque [<v>]`, `<noms> debarque` | monter / descendre (`aide vehicules`) |
+| `energie [etat]`, `energie couper\|activer <système>`, `energie economie` | énergie (`aide energie`) |
 
 ## Ordres tactiques (`aide ordres`)
 | Ordre | Effet |
