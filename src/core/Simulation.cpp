@@ -372,8 +372,15 @@ OrderResult Simulation::order(int index, const Order& o)
             abandon = true;
     }
 
-    if (w.inTower && !(o.type == OrderType::Tower || o.type == OrderType::Defend || o.type == OrderType::Auto))
-        w.inTower = false; // Aelita ressort de la tour pour obéir
+    if (w.inTower)
+    {
+        // Aelita ne reste dans la tour que si l'ordre la garde exactement là.
+        const Vec2i here = s.towers()[m_attack.tower].cell;
+        const bool stays = o.type == OrderType::Auto || (o.type == OrderType::Tower && o.tower == m_attack.tower) ||
+                           (o.type == OrderType::Defend && next.cell == here);
+        if (!stays)
+            w.inTower = false; // elle ressort de la tour pour obéir
+    }
 
     w.order = next;
     w.path.clear();
@@ -636,6 +643,7 @@ bool Simulation::returnToPast()
         w.inTower = false;
         w.path.clear();
         w.order = {};
+        w.abilityTime = 0.f;
     }
     m_queue.clear();
     m_monsters.clear();
@@ -756,6 +764,7 @@ void Simulation::updateWarriorPipeline(Warrior& w, float dt)
                 w.sector = w.targetSector;
                 w.lp = 100.f;
                 w.lowLpWarned = 0.f;
+                w.abilityTime = 0.f;
                 w.inTower = false;
                 w.order = {};
                 w.path.clear();
@@ -873,7 +882,7 @@ bool Simulation::fireAt(int index, Monster& m)
     return true;
 }
 
-void Simulation::tryEnterTower(int index)
+void Simulation::tryEnterTower(int index, bool react)
 {
     Warrior& w = m_warriors[index];
     const Sector& s = *m_sectors[w.sector];
@@ -889,10 +898,11 @@ void Simulation::tryEnterTower(int index)
             log(LogKind::Ok, "Aelita est entrée dans la tour. Prête pour le code Lyoko.");
             say(index, VoiceEvent::TowerEntered, true);
         }
-        else
+        else if (react)
         {
+            // Réaction unique à l'arrivée ; ensuite elle garde simplement la tour.
             say(index, VoiceEvent::WrongTower, true);
-            w.order = {OrderType::Defend, s.towers()[t].cell};
+            w.order = {OrderType::Defend, s.towers()[t].cell, static_cast<int>(t)};
         }
         return;
     }
@@ -1037,7 +1047,7 @@ void Simulation::updateWarriorLyoko(int index, float dt)
             else if (util::dist(w.pos, point) > 0.5f)
                 moveTo(w, w.order.cell, dt);
             if (w.isAelita)
-                tryEnterTower(index); // défendre la tour activée = y entrer
+                tryEnterTower(index, false); // défendre la tour activée = y entrer, sans commentaire
             break;
         }
         case OrderType::Retreat:
@@ -1071,9 +1081,10 @@ void Simulation::autonomous(int index, float dt)
             // Aelita avance vers la tour tant qu'aucun monstre ne la menace de près.
             if (!target || best > 5.f || util::dist(util::center(towerCell), w.pos) < 4.f)
                 moveTo(w, towerCell, dt);
-            if (util::dist(util::center(towerCell), w.pos) < 0.6f)
-                tryEnterTower(index);
         }
+        // Posée sur la tour activée (localisée ou non) : elle y entre d'elle-même.
+        if (m_attack.active && m_attack.sector == w.sector)
+            tryEnterTower(index, false);
         return;
     }
 
@@ -1357,6 +1368,7 @@ void Simulation::updateXana(float dt)
             w.lp = 100.f;
             w.inTower = false;
             w.order = {};
+            w.abilityTime = 0.f;
         }
         m_queue.clear();
         endAttack(false);

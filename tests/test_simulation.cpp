@@ -356,3 +356,78 @@ TEST_CASE("Déterminisme : même graine, même partie")
     };
     CHECK(play() == play());
 }
+
+TEST_CASE("Aelita sort de la tour pour un nouvel ordre")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    sim.forceAttack(0);
+    const auto& towers = sim.sector(0).towers();
+    const int active = sim.attack().tower;
+    const int other = active == 0 ? 1 : 0;
+    sim.debugPlace(Aelita, 0, towers[active].cell);
+    w.run(0.1f);
+    REQUIRE(sim.warriors()[Aelita].inTower);
+
+    // Rester sur la tour activée ne la fait pas sortir.
+    Order stay;
+    stay.type = OrderType::Tower;
+    stay.tower = active;
+    sim.order(Aelita, stay);
+    CHECK(sim.warriors()[Aelita].inTower);
+
+    // Une autre tour : elle sort et se déplace.
+    Order go;
+    go.type = OrderType::Tower;
+    go.tower = other;
+    sim.order(Aelita, go);
+    CHECK_FALSE(sim.warriors()[Aelita].inTower);
+    const Vec2f start = sim.warriors()[Aelita].pos;
+    w.run(1.f);
+    CHECK(util::dist(start, sim.warriors()[Aelita].pos) > 1.f);
+}
+
+TEST_CASE("Réplique « mauvaise tour » une seule fois")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    sim.forceAttack(1);
+    const int neutral = sim.attack().tower == 0 ? 1 : 0;
+    const Vec2i cell = sim.sector(1).towers()[neutral].cell;
+    sim.debugPlace(Aelita, 1, sim.sector(1).nearestWalkable({cell.x + 1, cell.y}));
+    Order o;
+    o.type = OrderType::Tower;
+    o.tower = neutral;
+    sim.order(Aelita, o);
+    w.lines.clear();
+    w.run(5.f);
+    int count = 0;
+    for (const auto& [who, line] : w.lines)
+        count += who == Aelita;
+    CHECK(count <= 2); // « arrivée » éventuelle + « pas activée », pas un message par image
+    CHECK(sim.warriors()[Aelita].order.type == OrderType::Defend);
+    CHECK_FALSE(sim.warriors()[Aelita].inTower);
+}
+
+TEST_CASE("Le retour vers le passé annule les capacités actives")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    sim.forceAttack(2);
+    sim.debugPlace(Odd, 2, sim.sector(2).arrival());
+    REQUIRE(sim.useAbility(Odd));
+    // Désactivation de la tour puis RVLP.
+    const Vec2i tower = sim.sector(2).towers()[sim.attack().tower].cell;
+    sim.debugPlace(Aelita, 2, tower);
+    w.run(0.1f);
+    REQUIRE(sim.enterCode());
+    w.run(Simulation::CodeDuration + 0.1f);
+    REQUIRE(sim.returnToPast());
+    CHECK(sim.warriors()[Odd].abilityTime == 0.f);
+
+    w.run(20.f);
+    sim.requestTransfer({Odd}, 0, true);
+    w.run(Simulation::TransferTime + Simulation::ScannerTime + Simulation::VirtualizationTime + 0.2f);
+    REQUIRE(sim.warriors()[Odd].state == WState::Lyoko);
+    CHECK(sim.warriors()[Odd].abilityTime == 0.f);
+}

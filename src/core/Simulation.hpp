@@ -282,7 +282,7 @@ private:
                    Vec2i target, float speed, float dt, bool flying);
     void assignScanners();
     void materialize(int index, const char* reason);
-    void tryEnterTower(int index);
+    void tryEnterTower(int index, bool react = true);
     Monster* monsterById(int id);
     float speedOf(const Warrior& w) const;
 
