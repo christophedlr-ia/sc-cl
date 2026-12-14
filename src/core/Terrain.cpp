@@ -117,10 +117,11 @@ float Terrain::overflightBase(Vec2f p) const
     return base;
 }
 
-bool Terrain::hasStepTo(Vec2i c, float from) const
+bool Terrain::hasStepTo(NavNode a, Vec2i c) const
 {
+    // Déplacement orthogonal complet (dénivelé et passage vertical libre) : pas de récursion.
     for (int l = 0; l < levels(c); ++l)
-        if (reachable(from, m_nodes[m_firstNode[index(c)] + l].top))
+        if (canStep(a, {c, l}))
             return true;
     return false;
 }
@@ -153,7 +154,7 @@ bool Terrain::canStep(NavNode a, NavNode b) const
     if (!verticalFree(a.cell, from, to, from) || !verticalFree(b.cell, from, to, to))
         return false;
     // Pas de raccourci en coin : les deux cases orthogonales doivent offrir un appui.
-    if (dx && dy && (!hasStepTo({a.cell.x + dx, a.cell.y}, from) || !hasStepTo({a.cell.x, a.cell.y + dy}, from)))
+    if (dx && dy && (!hasStepTo(a, {a.cell.x + dx, a.cell.y}) || !hasStepTo(a, {a.cell.x, a.cell.y + dy})))
         return false;
     return true;
 }

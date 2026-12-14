@@ -437,3 +437,19 @@ TEST_CASE("Le relief généré respecte MaxStep pour toute graine (Montagne 203)
                                 FAIL("pente trop forte, graine " << seed);
     }
 }
+
+TEST_CASE("Une diagonale ne contourne pas les obstacles des cases orthogonales")
+{
+    Terrain t(2, 2);
+    t.addSpan({0, 0}, {3.f, 4.f, true});
+    t.addSpan({1, 1}, {3.f, 4.f, true});
+    for (Vec2i c : {Vec2i{1, 0}, Vec2i{0, 1}})
+    {
+        t.addSpan(c, {0.f, 1.f, true});
+        t.addSpan(c, {3.5f, 6.f, false});
+    }
+    t.finalize();
+    CHECK_FALSE(t.canStep({{0, 0}, 0}, {{1, 0}, 0}));
+    CHECK_FALSE(t.canStep({{0, 0}, 0}, {{1, 1}, 0}));
+    CHECK(t.path({{0, 0}, 0}, {{1, 1}, 0}).empty());
+}

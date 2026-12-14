@@ -106,8 +106,8 @@ private:
     int nodeId(NavNode n) const;
     // Montée ou descente autorisée entre deux altitudes de sol.
     bool reachable(float from, float to) const { return to - from <= MaxStep && from - to <= MaxDrop; }
-    // La colonne `c` a-t-elle un sol atteignable depuis l'altitude `from` ?
-    bool hasStepTo(Vec2i c, float from) const;
+    // La case orthogonale `c` offre-t-elle un appui où l'on peut passer depuis `a` ?
+    bool hasStepTo(NavNode a, Vec2i c) const;
     // Le corps peut-il passer verticalement de `from` à `to` dans la colonne `c` (en gardant
     // Clearance au-dessus de la tête) sans traverser d'autre tranche que son sol `own` dans
     // cette colonne (sol de départ ou d'arrivée) ?

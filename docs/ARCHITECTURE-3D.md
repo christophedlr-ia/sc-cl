@@ -69,7 +69,7 @@ Un test vérifie qu'elle coïncide avec `Terrain::levels(c) > 0`.
 - **Arêtes** : 8 voisins. On peut monter d'au plus `MaxStep` (marche, rampe) et descendre
   d'au plus `MaxDrop` (saut). Le graphe est donc **orienté** : on peut sauter d'un pont,
   pas y grimper. Comme en 2D, on ne coupe pas les coins : les deux cases orthogonales
-  doivent offrir un appui atteignable. Le passage vertical d'un niveau à l'autre doit être
+  doivent offrir un appui où le passage orthogonal complet est possible. Le passage vertical d'un niveau à l'autre doit être
   libre dans les deux colonnes, sans traverser d'autre tranche que le sol de départ ou
   d'arrivée et en gardant `Clearance` au-dessus de la tête. On ne peut pas, par exemple,
   « descendre » à travers le tablier continu d'un pont (`Terrain::verticalFree`).
