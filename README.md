@@ -17,6 +17,11 @@ Simulation (fan-made, non officielle) du pupitre de contrôle du SuperCalculateu
   (virtualisation, véhicules, superscan, RVLP), alertes, mode économie et délestage.
   Commandes : `energie`, `energie couper|activer <système>`, `energie economie`, `aide energie`.
   Voir [docs/ENERGIE.md](docs/ENERGIE.md).
+- Ressources informatiques : mémoire vive (noyau, Lyoko, programmes) et puissance de calcul répartie
+  par priorité ; refus motivés quand la mémoire manque (un transfert attend qu'on arrête l'atelier),
+  ralentissement des programmes non prioritaires, minimum garanti, fonctions de sécurité préservées.
+  Commandes : `ressources`, `ressources arreter|lancer <programme>`, `ressources priorite <programme>
+  <haute|normale|basse>`, `ressources liberer`, `aide ressources`. Voir [docs/RESSOURCES.md](docs/RESSOURCES.md).
 - Véhicules (Overbike, Overboard, Overwing) : virtualisation depuis le pupitre, embarquement / débarquement,
   pilotage, vol au-dessus du vide et des obstacles, combats, destruction et chutes, Aelita passagère.
   Commandes : `vehicule`, `<v> etat`, `<noms> embarque [<v>]`, `debarque`, `aide vehicules`.
@@ -49,6 +54,7 @@ SFML 3.1 et doctest sont téléchargés automatiquement (FetchContent). Il faut 
 | `<v> etat`, `<v> devirtualiser`, `<v> va <x> <y>`, `<v> debarque` | état, retrait, ordre au pilote, équipage à terre |
 | `<noms> embarque [<v>]`, `<noms> debarque` | monter / descendre (`aide vehicules`) |
 | `energie [etat]`, `energie couper\|activer <système>`, `energie economie` | énergie (`aide energie`) |
+| `ressources [etat]`, `ressources arreter\|lancer <prog>`, `ressources priorite <prog> <niveau>`, `ressources liberer` | mémoire et calcul (`aide ressources`) |
 
 ## Ordres tactiques (`aide ordres`)
 | Ordre | Effet |

@@ -51,6 +51,8 @@ private:
     void printVehicle(int v);
     void printEnergy();
     void executeEnergy(const std::vector<std::string>& args);
+    void printResources();
+    void executeResources(const std::vector<std::string>& args);
     bool executeVehicle(int v, const std::vector<std::string>& args, std::size_t from);
     int vehicleFor(int warrior) const;
     void select(const std::vector<int>& who, bool additive = false);
@@ -72,6 +74,7 @@ private:
     void drawVehicle(sf::RenderTarget& t, const Vehicle& v, sf::Vector2f p) const;
     void drawVehicleInfo(sf::RenderTarget& t);
     void drawEnergy(sf::RenderTarget& t);
+    void drawResources(sf::RenderTarget& t);
     // Décalage d'affichage d'un Lyokoguerrier à bord (pilote à gauche, passager à droite).
     sf::Vector2f riderOffset(int warrior) const;
     void drawBar(sf::RenderTarget& t, sf::FloatRect r, float ratio, sf::Color c, int segments = 0) const;

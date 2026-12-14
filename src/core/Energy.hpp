@@ -18,11 +18,15 @@ enum class PowerSystem
     Lyokoguerriers, // maintien des Lyokoguerriers sur Lyoko (essentiel)
     Vehicules,      // maintien des véhicules virtualisés
     Rvlp,           // retour vers le passé (coût ponctuel uniquement)
+    Atelier,        // atelier de programmation de Jérémie : gros programme facultatif (non essentiel)
 };
-inline constexpr int PowerSystemCount = 7;
+inline constexpr int PowerSystemCount = 8;
+// Les « systèmes » énergétiques sont aussi les programmes du SuperCalculateur (voir Resources.hpp) :
+// un seul état marche / arrêt par programme, porté par EnergyGrid::enabled.
 const char* powerSystemName(PowerSystem s);
 const char* powerSystemKey(PowerSystem s); // mot-clé des commandes (sans accent)
 bool powerSystemEssential(PowerSystem s);   // un système essentiel ne peut pas être coupé
+bool powerSystemDefaultOn(PowerSystem s);   // état au démarrage (l'atelier démarre arrêté)
 
 struct EnergyParams
 {
@@ -38,6 +42,7 @@ struct EnergyParams
     float scannerActive;   // par scanner en transfert ou en virtualisation
     float warrior;         // par Lyokoguerrier virtualisé
     std::array<float, 3> vehicle; // par véhicule présent (indexé par VehicleType)
+    float atelier;         // atelier de programmation en marche
 
     // Coûts ponctuels (kJ).
     float costVirtualization;        // par Lyokoguerrier

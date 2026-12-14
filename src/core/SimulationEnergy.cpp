@@ -49,21 +49,33 @@ bool Simulation::setPower(PowerSystem s, bool on)
         log(LogKind::Warn, "Impossible de couper les scanners : une procédure de transfert est en cours.");
         return false;
     }
+    // Mise en marche : le programme doit tenir en mémoire.
+    if (on && !reserveMemory(standbyMemory(s), s == PowerSystem::Atelier ? "lancer l'atelier"
+                                                                         : "remettre sous tension : " + name))
+        return false;
     if (!on && s == PowerSystem::Superscan && m_scan.running)
     {
         m_scan.running = false;
         log(LogKind::Warn, "Superscan interrompu (" + percent(m_scan.progress) + ").");
     }
+    computeDemands();
+    const float before = m_resources.memoryFree();
     m_energy.setEnabled(s, on);
     computeLoads();
-    log(on ? LogKind::Ok : LogKind::Info, name + (on ? " : remis sous tension." : " : mis hors tension."));
+    computeDemands();
+    std::string what = s == PowerSystem::Atelier ? (on ? " : programme lancé" : " : programme arrêté")
+                                                 : (on ? " : remis sous tension" : " : mis hors tension");
+    const float freed = m_resources.memoryFree() - before;
+    if (freed > 0.5f)
+        what += " (" + formatMemory(freed) + " libérés)";
+    log(on ? LogKind::Ok : LogKind::Info, name + what + ".");
     return true;
 }
 
 void Simulation::economyMode()
 {
     bool any = false;
-    for (PowerSystem s : {PowerSystem::Holomap, PowerSystem::Superscan, PowerSystem::Scanners})
+    for (PowerSystem s : {PowerSystem::Atelier, PowerSystem::Holomap, PowerSystem::Superscan, PowerSystem::Scanners})
     {
         if (!m_energy.enabled(s))
             continue;
@@ -83,12 +95,31 @@ void Simulation::economyMode()
         log(LogKind::Dim, "Aucun système non essentiel à couper.");
     else
         log(LogKind::Info, "Mode économie : consommation " + formatPower(m_energy.consumption()) + ", bilan " +
-                               formatPower(m_energy.balance(), true) + ".");
+                               formatPower(m_energy.balance(), true) + ", mémoire libre " +
+                               formatMemory(m_resources.memoryFree()) + ".");
+}
+
+Simulation::ProgramActivity Simulation::activity() const
+{
+    ProgramActivity a;
+    for (const auto& w : m_warriors)
+    {
+        if (w.state == WState::Transfert || w.state == WState::Scanner || w.state == WState::Virtualisation)
+            ++a.procedures;
+        if (w.state == WState::Transfert || w.state == WState::Virtualisation)
+            ++a.transfers;
+        if (w.state == WState::Lyoko || w.state == WState::Devirtualisation)
+            ++a.warriors;
+    }
+    for (int v = 0; v < VehicleCount; ++v)
+        a.vehicles[v] = m_vehicles[v].present();
+    return a;
 }
 
 void Simulation::computeLoads()
 {
     const EnergyParams& p = m_energy.params();
+    const ProgramActivity a = activity();
     m_energy.setLoad(PowerSystem::Noyau, p.noyau);
     m_energy.setLoad(PowerSystem::Holomap, m_energy.enabled(PowerSystem::Holomap) ? p.holomap : 0.f);
     m_energy.setLoad(PowerSystem::Superscan, !m_energy.enabled(PowerSystem::Superscan) ? 0.f
@@ -96,29 +127,28 @@ void Simulation::computeLoads()
                                                                                         : p.superscanStandby);
     // Scanners : veille si sous tension, plus chaque transfert / virtualisation en cours. Une
     // procédure en cours est toujours alimentée (on ne coupe pas un transfert à mi-chemin).
-    float scanners = m_energy.enabled(PowerSystem::Scanners) ? p.scannerStandby : 0.f;
-    float warriors = 0.f;
-    for (const auto& w : m_warriors)
-    {
-        if (w.state == WState::Transfert || w.state == WState::Virtualisation)
-            scanners += p.scannerActive;
-        if (w.state == WState::Lyoko || w.state == WState::Devirtualisation)
-            warriors += p.warrior;
-    }
-    m_energy.setLoad(PowerSystem::Scanners, scanners);
-    m_energy.setLoad(PowerSystem::Lyokoguerriers, warriors);
+    m_energy.setLoad(PowerSystem::Scanners, (m_energy.enabled(PowerSystem::Scanners) ? p.scannerStandby : 0.f) +
+                                                a.transfers * p.scannerActive);
+    m_energy.setLoad(PowerSystem::Lyokoguerriers, a.warriors * p.warrior);
     float vehicles = 0.f;
     for (int v = 0; v < VehicleCount; ++v)
-        if (m_vehicles[v].present())
+        if (a.vehicles[v])
             vehicles += p.vehicle[v];
     m_energy.setLoad(PowerSystem::Vehicules, vehicles);
     m_energy.setLoad(PowerSystem::Rvlp, 0.f); // coût ponctuel uniquement
+    m_energy.setLoad(PowerSystem::Atelier, m_energy.enabled(PowerSystem::Atelier) ? p.atelier : 0.f);
 }
 
 void Simulation::shedLoad()
 {
     // Délestage automatique, un élément par pas, du moins utile au plus utile. Jamais les
     // fonctions essentielles (noyau, maintien des Lyokoguerriers, dévirtualisation de sécurité).
+    if (m_energy.enabled(PowerSystem::Atelier))
+    {
+        log(LogKind::Alert, "Délestage automatique : atelier.");
+        m_energy.setEnabled(PowerSystem::Atelier, false);
+        return;
+    }
     if (m_energy.enabled(PowerSystem::Superscan))
     {
         log(LogKind::Alert, "Délestage automatique : superscan.");
@@ -174,5 +204,8 @@ void Simulation::updateEnergy(float dt)
         case EnergyEvent::None: break;
     }
     if (m_energy.starved())
+    {
         shedLoad();
+        computeDemands(); // la mémoire d'un programme délesté est rendue tout de suite
+    }
 }
