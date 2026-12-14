@@ -72,11 +72,11 @@ type pour chaque rôle :
 
 | Rôle | Comportement |
 |---|---|
-| Défense | tient un poste choisi autour de la tour (altitude, abri derrière un relief, espacement) ; ne réagit qu'aux menaces à moins de 12 cases de la tour |
+| Défense | tient un poste choisi autour de la tour (altitude, abri derrière un relief, espacement) ; ne poursuit que les menaces à moins de 12 cases de la tour (riposte à bout portant ailleurs) |
 | Assaut | attaque une cible en tenant compte de la répartition ; en classique, garde les abords de la tour quand personne n'est en vue |
 | Embuscade | immobile sur un poste d'itinéraire ; le groupe se déclenche ensemble quand un guerrier passe à 8 cases ou dépasse le poste vers la tour (piège refermé par l'arrière) |
 | Diversion | harcèle les gardes d'Aelita à distance de tir, en reculant à l'écart d'elle |
-| Poursuite | traque la cible désignée |
+| Poursuite | traque la cible désignée ; si elle disparaît, reprend la proie vulnérable du moment |
 | Interception | vise le point où le véhicule va passer, puis l'engage |
 | Encerclement | occupe sa place sur le cercle ; attaque au signal (60 % en place ou délai de 6 s) |
 | Regroupement | rallie le point de regroupement en défendant ses abords |

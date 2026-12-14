@@ -831,3 +831,49 @@ TEST_CASE("Encerclement : après une perte, les survivants gardent des places di
         for (std::size_t j = i + 1; j < places.size(); ++j)
             CHECK(places[i] != places[j]);
 }
+
+TEST_CASE("Concentration : la cible disparue, les poursuivants reprennent la proie vulnérable du moment")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    const int sector = 3;
+    sim.forceAttack(sector);
+    const auto [nearCell, farCell] = w.farCells(sector, 30.f);
+    sim.debugPlace(Aelita, sector, nearCell);
+    sim.debugPlace(Ulrich, sector, nearCell);
+    sim.debugPlace(Odd, sector, farCell);
+    sim.warriors()[Odd].lp = 30.f;
+    sim.debugXanaStrategy(Strategy::Concentration);
+    sim.debugXana().sighted = true;
+    REQUIRE(monstersWith(sim, MonsterRole::Poursuite) >= 1);
+    // Odd quitte Lyoko ; c'est maintenant Ulrich, affaibli, qui est la proie (Concentration reste valable).
+    sim.devirtualize({Odd});
+    sim.warriors()[Ulrich].lp = 30.f;
+    w.run(1.f / 30.f, 1.f / 30.f);
+    for (const auto& m : sim.monsters())
+        if (m.role == MonsterRole::Poursuite)
+            CHECK(m.focus == Ulrich);
+}
+
+TEST_CASE("Défense : en regagnant son poste, un défenseur riposte à bout portant")
+{
+    TestWorld w;
+    auto& sim = w.sim;
+    const int sector = 2;
+    sim.forceAttack(sector);
+    sim.debugXanaStrategy(Strategy::Classique);
+    Monster* def = nullptr;
+    for (auto& m : sim.debugMonsters())
+        if (m.role == MonsterRole::Defense)
+            def = &m;
+    REQUIRE(def != nullptr);
+    // Le défenseur est loin du périmètre de la tour ; Yumi l'attaque au contact.
+    const Vec2i far = nearTower(sim, P.defendLeash + 8.f, P.defendLeash + 14.f);
+    def->pos = util::center(far);
+    def->path.clear();
+    def->pathGoal = {-1, -1};
+    sim.debugPlace(Yumi, sector, far);
+    sim.debugXana().sighted = true;
+    w.run(1.f / 30.f, 1.f / 30.f);
+    CHECK(def->target == Yumi);
+}

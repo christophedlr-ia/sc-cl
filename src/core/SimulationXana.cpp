@@ -735,7 +735,7 @@ void Simulation::updateMonsterRole(Monster& m, float dt)
             const int t = pickTarget(m, p.sight, -1, true);
             if (t >= 0)
                 attack(t);
-            else
+            else if (!selfDefense()) // hors du périmètre (retour au poste), il riposte à bout portant
                 go(m.post, 0.6f);
             return;
         }
@@ -794,6 +794,10 @@ void Simulation::updateMonsterRole(Monster& m, float dt)
             return;
         }
         case MonsterRole::Poursuite:
+            // Cible disparue (dévirtualisée, réfugiée dans une tour) : on reprend la proie vulnérable du
+            // moment, sans attendre un nouveau plan.
+            if (m.focus < 0 || !visibleTo(m, m.focus, 1e9f))
+                m.focus = vulnerableWarrior(perceive(), p);
             if (m.focus >= 0 && visibleTo(m, m.focus, 1e9f))
             {
                 attack(m.focus);
