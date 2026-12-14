@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Sector.hpp"
+#include "Energy.hpp"
 #include "Vehicle.hpp"
 #include "Voice.hpp"
 
@@ -246,7 +247,7 @@ public:
     void requestTransfer(const std::vector<int>& warriors, int sector, bool autoVirt);
     void virtualizeReady(int sector);
     void devirtualize(const std::vector<int>& warriors);
-    void startScan();
+    bool startScan();
     bool enterCode();
     bool returnToPast();
     void forceAttack(int sector);
@@ -260,6 +261,13 @@ public:
 
     // --- Véhicules ---
     // Virtualise un véhicule à côté d'un Lyokoguerrier (son pilote attitré si -1).
+    // Énergie (voir docs/ENERGIE.md).
+    const EnergyGrid& energy() const { return m_energy; }
+    EnergyGrid& debugEnergy() { return m_energy; }
+    bool setPower(PowerSystem s, bool on); // couper / rallumer un système non essentiel
+    void economyMode();                    // coupe tous les systèmes non essentiels inutilisés
+    bool scannersBusy() const;             // un transfert ou une virtualisation est en cours
+
     bool virtualizeVehicle(int vehicle, int nearWarrior = -1);
     bool devirtualizeVehicle(int vehicle);
     // Débarque immédiatement (refusé au-dessus du vide sans capacité de vol active).
@@ -327,6 +335,11 @@ private:
     void updateMonster(Monster& m, float dt);
     void updateXana(float dt);
     void updateScan(float dt);
+    void updateEnergy(float dt);
+    void computeLoads();
+    void shedLoad();
+    bool payEnergy(PowerSystem s, float cost, const std::string& what);
+    bool crewCanLeave(int vehicle, int* blocking = nullptr) const;
     void launchAttack(int sector);
     void endAttack(bool deactivated);
     void spawnMonsters();
@@ -372,6 +385,7 @@ private:
     std::vector<Warrior> m_warriors;
     std::vector<Monster> m_monsters;
     std::array<Vehicle, VehicleCount> m_vehicles;
+    EnergyGrid m_energy;
     std::vector<Beam> m_beams;
     std::vector<Burst> m_bursts;
     std::array<int, 3> m_scanners{-1, -1, -1};

@@ -26,6 +26,10 @@ Les visuels restent originaux : Lyokoguerriers = marqueurs/fiches, monstres = gl
   - `Vehicle` (+ `SimulationVehicles.cpp`) : Overbike / Overboard / Overwing pilotés par des données
     (`vehicleSpec`), une instance par type, places `riders[0]` = pilote, vol par `Terrain::flightPath`
     (plafond, `FlightGap`), chutes, destruction, RVLP. Règles : `docs/VEHICULES.md`.
+  - `Energy` (+ `SimulationEnergy.cpp`) : réserve (kJ), production / charges continues (kW) recalculées
+    chaque pas depuis l'état (`computeLoads`), coûts ponctuels tout-ou-rien (`payEnergy`), alertes,
+    délestage, systèmes non essentiels coupables. Paramètres centralisés dans `energyParams()`.
+    Règles : `docs/ENERGIE.md`.
   - `Camera` : projection Plan (carte 2D actuelle) ou perspective (caméra libre / vue subjective).
     Pas de moteur 3D : voir `docs/ARCHITECTURE-3D.md`.
   - `Voice` : répliques ORIGINALES par personnage et événement (`{nom}`, `{cible}` substitués).
@@ -50,6 +54,9 @@ Les visuels restent originaux : Lyokoguerriers = marqueurs/fiches, monstres = gl
 - Véhicules : mêmes noms de champs de déplacement que Warrior/Monster (réutilisation de `moveAlong`/`settle`,
   instanciés explicitement en fin de `Simulation.cpp`). Un occupant n'est pas recalé par `settle` : `syncRiders`.
   Les visuels des véhicules restent des glyphes géométriques originaux ; les répliques sont originales.
+- Énergie : toute nouvelle opération coûteuse passe par `payEnergy` (refus motivé) ; toute charge continue
+  s'ajoute dans `computeLoads`. Les fonctions de sécurité (dévirtualisation, RVLP d'urgence) ne sont jamais
+  refusées. Le RVLP ne restaure jamais la réserve. Hook de test : `debugEnergy()`.
 - Hooks de test véhicules : `debugPlaceVehicle`, `debugBoard`, `debugHitVehicle`, `Sector::debugSetTerrain`.
 - Non-régression visuelle : comparer avec `cmp` les captures (`--screenshot`) avant/après une modification
   de structure ; elles sont déterministes à graine et script identiques.

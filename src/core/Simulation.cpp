@@ -550,6 +550,11 @@ bool Simulation::useAbility(int index)
 
 void Simulation::requestTransfer(const std::vector<int>& list, int sector, bool autoVirt)
 {
+    if (!m_energy.enabled(PowerSystem::Scanners))
+    {
+        log(LogKind::Warn, "Scanners hors tension : transfert impossible. Tapez « energie activer scanners ».");
+        return;
+    }
     for (int i : list)
     {
         Warrior& w = m_warriors[i];
@@ -659,16 +664,24 @@ void Simulation::materialize(int index, const char* reason)
             other.order = {};
 }
 
-void Simulation::startScan()
+bool Simulation::startScan()
 {
     if (m_scan.running)
     {
         log(LogKind::Warn, "Superscan déjà en cours (" + std::to_string(int(m_scan.progress * 100)) + " %).");
-        return;
+        return false;
     }
+    if (!m_energy.enabled(PowerSystem::Superscan))
+    {
+        log(LogKind::Warn, "Superscan hors tension. Tapez « energie activer superscan ».");
+        return false;
+    }
+    if (!payEnergy(PowerSystem::Superscan, m_energy.params().costSuperscan, "lancer le superscan"))
+        return false;
     m_scan.running = true;
     m_scan.progress = 0.f;
     log(LogKind::Info, "Lancement du superscan sur les quatre territoires...");
+    return true;
 }
 
 bool Simulation::enterCode()
@@ -709,6 +722,9 @@ bool Simulation::returnToPast()
         log(LogKind::Warn, "Aucune attaque récente à effacer.");
         return false;
     }
+    // L'énergie est dépensée dans le monde réel : le retour vers le passé ne la rend pas.
+    if (!payEnergy(PowerSystem::Rvlp, m_energy.params().costReturnToPast, "le retour vers le passé"))
+        return false;
     m_rvlpAvailable = false;
     ++m_returns;
     m_flashWhite = 1.f;
@@ -828,6 +844,7 @@ void Simulation::update(float dt)
 
     updateScan(dt);
     updateXana(dt);
+    updateEnergy(dt);
 }
 
 void Simulation::updateWarriorPipeline(Warrior& w, float dt)
@@ -846,6 +863,13 @@ void Simulation::updateWarriorPipeline(Warrior& w, float dt)
         case WState::Scanner:
             if (w.autoVirt && (w.timer += dt) >= ScannerTime)
             {
+                if (!payEnergy(PowerSystem::Lyokoguerriers, m_energy.params().costVirtualization,
+                               "virtualiser " + w.name))
+                {
+                    w.autoVirt = false; // reste dans son scanner ; « virtualisation » pour réessayer
+                    w.timer = 0.f;
+                    break;
+                }
                 w.state = WState::Virtualisation;
                 w.timer = 0.f;
                 log(LogKind::Ok, "Virtualisation ! " + w.name + " → " +
@@ -1583,6 +1607,10 @@ void Simulation::updateXana(float dt)
     {
         log(LogKind::Alert, "XANA a pris le dessus dans le monde réel...");
         log(LogKind::Alert, "Retour vers le passé d'urgence déclenché par le SuperCalculateur !");
+        // Fonction de sécurité : jamais refusée, elle prélève ce qui reste (au plus son coût).
+        const float cost = m_energy.params().costReturnToPast;
+        if (m_energy.spendAvailable(PowerSystem::Rvlp, cost) < cost - 1e-3f)
+            log(LogKind::Alert, "Réserve énergétique vidée par le retour vers le passé d'urgence.");
         for (auto& w : m_warriors)
         {
             if (w.scanner >= 0)
