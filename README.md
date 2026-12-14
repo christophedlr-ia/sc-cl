@@ -13,6 +13,9 @@ Simulation (fan-made, non officielle) du pupitre de contrôle du SuperCalculateu
 - Les personnages réagissent : accusés de réception, refus (« sauter dans la mer numérique ? »),
   et mises en garde de Yumi ou Ulrich quand un ordre envoie quelqu'un au casse-pipe.
 - Itinéraires, destinations et cibles affichés sur la carte ; bulles de dialogue.
+- Modèle spatial 3D des territoires (plateformes, relief, obstacles, plusieurs niveaux) avec navigation
+  et caméras (vue de dessus, libre, subjective), prêt pour un futur rendu 3D : la carte 2D en est
+  une projection. Voir [docs/ARCHITECTURE-3D.md](docs/ARCHITECTURE-3D.md).
 
 ## Compilation
 ```sh

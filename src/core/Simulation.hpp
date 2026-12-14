@@ -83,8 +83,11 @@ struct Warrior
     bool autoVirt = false;  // enchaîner automatiquement sur la virtualisation
     int targetSector = 0;
     int sector = -1;
-    Vec2f pos{};            // en cases (centre = x + 0.5)
-    std::vector<Vec2i> path;
+    Vec2f pos{};            // position horizontale, en cases (centre = x + 0.5)
+    float alt = 0.f;        // altitude des pieds (modèle 3D) ; voir worldPos()
+    Vec2f facing{1.f, 0.f}; // direction du regard (horizontale, normée) : vue subjective
+    std::vector<NavNode> path;
+    NavNode node;           // nœud de navigation où il se tient (niveau prévu par l'itinéraire)
     Vec2i pathGoal{-1, -1};
     bool pathFlying = false;
     float lp = 100.f;
@@ -127,8 +130,11 @@ struct Monster
     MonsterType type{};
     int sector = 0;
     Vec2f pos{};
+    float alt = 0.f;
+    Vec2f facing{1.f, 0.f};
     Vec2i home{};
-    std::vector<Vec2i> path;
+    std::vector<NavNode> path;
+    NavNode node;
     Vec2i pathGoal{-1, -1};
     bool pathFlying = false;
     float hp = 0.f;
@@ -139,6 +145,10 @@ struct Monster
     float phase = 0.f; // animation
     int target = -1;   // index du Lyokoguerrier visé
 };
+
+// Position 3D (x, y horizontaux en cases, z = altitude) d'un personnage ou d'un monstre.
+inline Vec3f worldPos(const Warrior& w) { return util::lift(w.pos, w.alt); }
+inline Vec3f worldPos(const Monster& m) { return util::lift(m.pos, m.alt); }
 
 struct Beam
 {
@@ -198,6 +208,8 @@ public:
     static constexpr float ScanDuration = 8.f;
     static constexpr float CodeDuration = 3.f;
     static constexpr float DangerDuration = 210.f;
+    // Hauteur de vol au-dessus du relief survolé (Frelions, Aelita avec ses ailes).
+    static constexpr float FlightHeight = 3.f;
 
     explicit Simulation(std::uint32_t worldSeed);
 
@@ -278,8 +290,12 @@ private:
     void hitMonster(Monster& m, float dmg, int by);
     bool fireAt(int index, Monster& m);
     void moveTo(Warrior& w, Vec2i target, float dt);
-    void moveAlong(Vec2f& pos, std::vector<Vec2i>& path, Vec2i& goal, bool& pathFlying, const Sector& s,
-                   Vec2i target, float speed, float dt, bool flying);
+    // Déplacement d'un Warrior ou d'un Monster (mêmes champs) vers une case.
+    template <class Body>
+    void moveAlong(Body& b, const Sector& s, Vec2i target, float speed, float dt, bool flying);
+    // Recale l'altitude d'un corps sur le modèle 3D (sol suivi, ou hauteur de vol).
+    template <class Body>
+    void settle(Body& b, bool flying) const;
     void assignScanners();
     void materialize(int index, const char* reason);
     void tryEnterTower(int index, bool react = true);

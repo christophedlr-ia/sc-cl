@@ -28,6 +28,19 @@ struct Vec2f
     friend bool operator==(Vec2f a, Vec2f b) = default;
 };
 
+// Point ou direction dans l'espace de Lyoko. Repère : x vers l'est (colonnes de la grille),
+// y vers le sud (lignes de la grille, comme l'écran), z = altitude vers le haut.
+// Unité : une case horizontalement ; l'altitude utilise la même unité (repère isotrope).
+struct Vec3f
+{
+    float x = 0.f, y = 0.f, z = 0.f;
+    Vec3f& operator+=(Vec3f o) { x += o.x; y += o.y; z += o.z; return *this; }
+    friend Vec3f operator+(Vec3f a, Vec3f b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+    friend Vec3f operator-(Vec3f a, Vec3f b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+    friend Vec3f operator*(Vec3f a, float k) { return {a.x * k, a.y * k, a.z * k}; }
+    friend bool operator==(Vec3f a, Vec3f b) = default;
+};
+
 struct Rgb
 {
     std::uint8_t r = 255, g = 255, b = 255;
@@ -56,6 +69,10 @@ inline float length(Vec2f v) { return std::sqrt(v.x * v.x + v.y * v.y); }
 inline float dist(Vec2f a, Vec2f b) { return length(a - b); }
 inline Vec2f center(Vec2i c) { return {c.x + 0.5f, c.y + 0.5f}; }
 inline Vec2i cellOf(Vec2f p) { return {static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.y))}; }
+inline float dot(Vec3f a, Vec3f b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline Vec3f cross(Vec3f a, Vec3f b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+inline float length(Vec3f v) { return std::sqrt(dot(v, v)); }
+inline Vec3f lift(Vec2f p, float z) { return {p.x, p.y, z}; }
 
 // Minuscule + suppression des accents français, pour comparer les commandes.
 std::string fold(const std::string& utf8);

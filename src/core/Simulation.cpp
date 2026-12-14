@@ -671,6 +671,7 @@ void Simulation::debugPlace(int index, int sector, Vec2i cell)
     w.state = WState::Lyoko;
     w.sector = sector;
     w.pos = util::center(cell);
+    w.alt = m_sectors[sector]->altitude(cell);
     w.lp = 100.f;
     w.order = {};
     w.path.clear();
@@ -686,6 +687,7 @@ int Simulation::debugSpawn(MonsterType type, int sector, Vec2i cell)
     m.sector = sector;
     m.home = cell;
     m.pos = util::center(cell);
+    m.alt = m_sectors[sector]->altitude(cell);
     m.hp = monsterSpec(type).hp;
     m_monsters.push_back(m);
     return m.id;
@@ -717,6 +719,13 @@ void Simulation::update(float dt)
             updateMonster(m, dt);
 
     std::erase_if(m_monsters, [](const Monster& m) { return m.hp <= 0.f; });
+
+    // Altitudes : chacun suit le sol du modèle 3D (ou vole au-dessus).
+    for (auto& w : m_warriors)
+        if (w.state == WState::Lyoko)
+            settle(w, w.ability == Ability::Ailes && w.abilityTime > 0.f);
+    for (auto& m : m_monsters)
+        settle(m, monsterSpec(m.type).flying);
 
     for (auto& b : m_beams)
         b.ttl -= dt;
@@ -770,6 +779,7 @@ void Simulation::updateWarriorPipeline(Warrior& w, float dt)
                 w.path.clear();
                 w.pathGoal = {-1, -1};
                 w.pos = util::center(s.randomWalkableNear(m_rng, s.arrival(), 0.f, 2.5f));
+                w.alt = s.altitude(util::cellOf(w.pos));
                 m_scanners[w.scanner] = -1;
                 w.scanner = -1;
                 w.autoVirt = false;
@@ -801,57 +811,95 @@ float Simulation::speedOf(const Warrior& w) const
     return s;
 }
 
-void Simulation::moveAlong(Vec2f& pos, std::vector<Vec2i>& path, Vec2i& goal, bool& pathFlying, const Sector& s,
-                           Vec2i target, float speed, float dt, bool flying)
+template <class Body>
+void Simulation::moveAlong(Body& b, const Sector& s, Vec2i target, float speed, float dt, bool flying)
 {
+    const Vec2f before = b.pos;
     float step = speed * dt;
     if (flying)
     {
         // Vol : ligne droite, la « route » se résume à la destination.
-        if (!pathFlying || goal != target)
+        if (!b.pathFlying || b.pathGoal != target)
         {
-            path = {target};
-            goal = target;
-            pathFlying = true;
+            b.path = {NavNode{target, 0}};
+            b.pathGoal = target;
+            b.pathFlying = true;
         }
-        const Vec2f d = util::center(target) - pos;
+        const Vec2f d = util::center(target) - b.pos;
         const float len = util::length(d);
         if (len > 0.02f)
-            pos += d / len * std::min(step, len);
+            b.pos += d / len * std::min(step, len);
         if (len <= step)
-            path.clear();
-        return;
+            b.path.clear();
     }
-    const Vec2i here = util::cellOf(pos);
-    if (pathFlying || goal != target || (path.empty() && here != target))
+    else
     {
-        pathFlying = false;
-        goal = target;
-        path = here == target ? std::vector<Vec2i>{} : s.path(s.walkable(here) ? here : s.nearestWalkable(here), target);
-    }
-    while (step > 0.f && !path.empty())
-    {
-        const Vec2f next = util::center(path.front());
-        const Vec2f d = next - pos;
-        const float len = util::length(d);
-        if (len <= step)
+        const Vec2i here = util::cellOf(b.pos);
+        if (b.pathFlying || b.pathGoal != target || (b.path.empty() && here != target))
         {
-            pos = next;
-            step -= len;
-            path.erase(path.begin());
+            b.pathFlying = false;
+            b.pathGoal = target;
+            b.path.clear();
+            if (here != target)
+            {
+                // Navigation 3D : départ et arrivée sur le niveau le plus proche de l'altitude actuelle.
+                const Terrain& t = s.terrain();
+                const Vec2i from = s.walkable(here) ? here : s.nearestWalkable(here);
+                const NavNode start = b.node.cell == from ? b.node : NavNode{from, t.levelNear(from, b.alt)};
+                b.path = t.path(start, {target, t.levelNear(target, b.alt)});
+            }
         }
-        else
+        while (step > 0.f && !b.path.empty())
         {
-            pos += d / len * step;
-            step = 0.f;
+            const Vec2f next = util::center(b.path.front().cell);
+            const Vec2f d = next - b.pos;
+            const float len = util::length(d);
+            if (len <= step)
+            {
+                b.pos = next;
+                step -= len;
+                b.node = b.path.front();
+                b.path.erase(b.path.begin());
+            }
+            else
+            {
+                b.pos += d / len * step;
+                step = 0.f;
+                // Entré dans la case du prochain maillon : on est sur le niveau prévu.
+                if (util::cellOf(b.pos) == b.path.front().cell)
+                    b.node = b.path.front();
+            }
+        }
+        if (b.path.empty() && util::cellOf(b.pos) == target)
+        {
+            const Vec2f d = util::center(target) - b.pos;
+            const float len = util::length(d);
+            if (len > 0.02f)
+                b.pos += d / len * std::min(step, len);
         }
     }
-    if (path.empty() && util::cellOf(pos) == target)
+    const Vec2f moved = b.pos - before;
+    const float len = util::length(moved);
+    if (len > 1e-4f)
+        b.facing = moved / len;
+}
+
+template <class Body>
+void Simulation::settle(Body& b, bool flying) const
+{
+    const Sector& s = *m_sectors[b.sector];
+    if (flying)
+        b.alt = s.terrain().overflightBase(b.pos) + FlightHeight;
+    else
     {
-        const Vec2f d = util::center(target) - pos;
-        const float len = util::length(d);
-        if (len > 0.02f)
-            pos += d / len * std::min(step, len);
+        // Au sol : le niveau prévu par l'itinéraire fait foi ; sinon (poussé, posé...),
+        // le niveau le plus proche de l'altitude actuelle.
+        const Terrain& t = s.terrain();
+        const Vec2i c = util::cellOf(b.pos);
+        if (b.node.cell != c || !t.surface(b.node))
+            b.node = {c, t.levelNear(c, b.alt)};
+        if (const auto g = t.surface(b.node))
+            b.alt = *g;
     }
 }
 
@@ -861,7 +909,7 @@ void Simulation::moveTo(Warrior& w, Vec2i target, float dt)
     const bool flying = w.ability == Ability::Ailes && w.abilityTime > 0.f;
     if (!flying && !s.walkable(target))
         target = s.nearestWalkable(target);
-    moveAlong(w.pos, w.path, w.pathGoal, w.pathFlying, s, target, speedOf(w), dt, flying);
+    moveAlong(w, s, target, speedOf(w), dt, flying);
 }
 
 bool Simulation::fireAt(int index, Monster& m)
@@ -1154,8 +1202,7 @@ void Simulation::updateMonster(Monster& m, float dt)
         if (d > spec.range * 0.85f)
         {
             const Vec2i tc = util::cellOf(w.pos);
-            moveAlong(m.pos, m.path, m.pathGoal, m.pathFlying, s, spec.flying ? tc : s.nearestWalkable(tc), spec.speed,
-                      dt, spec.flying);
+            moveAlong(m, s, spec.flying ? tc : s.nearestWalkable(tc), spec.speed, dt, spec.flying);
         }
         else if (m.attackTimer <= 0.f)
         {
@@ -1175,7 +1222,7 @@ void Simulation::updateMonster(Monster& m, float dt)
         m.path.clear();
         m.home = s.randomWalkableNear(m_rng, m.home, 0.f, 4.f);
     }
-    moveAlong(m.pos, m.path, m.pathGoal, m.pathFlying, s, m.home, spec.speed * 0.4f, dt, spec.flying);
+    moveAlong(m, s, m.home, spec.speed * 0.4f, dt, spec.flying);
 }
 
 void Simulation::hitWarrior(int index, float dmg)
@@ -1299,6 +1346,7 @@ void Simulation::endAttack(bool deactivated)
                 w.inTower = false;
                 w.order = {};
                 w.pos = util::center(s.randomWalkableNear(m_rng, t.cell, 1.f, 2.f));
+                w.alt = s.altitude(util::cellOf(w.pos));
             }
     }
     else
