@@ -652,5 +652,8 @@ TEST_CASE("Le Bouclier d'Odd passager protège tout l'Overwing")
     {
         w.run(1.f / 30.f, 1.f / 30.f);
         REQUIRE(sim.vehicle(Wing).hp == maxHp);
+        // Le tir absorbé n'est reporté sur aucun occupant (non-régression, 3e revue Codex).
+        REQUIRE(sim.warriors()[Yumi].lp == 100.f);
+        REQUIRE(sim.warriors()[Odd].lp == 100.f);
     }
 }

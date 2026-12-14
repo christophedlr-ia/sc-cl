@@ -1379,10 +1379,12 @@ void Simulation::updateMonster(Monster& m, float dt)
                 if (vehicleTarget >= 0)
                     for (int r : m_vehicles[vehicleTarget].riders)
                         shielded = shielded || shieldOn(r);
-                if (vehicleTarget >= 0 && !shielded)
-                    hitVehicle(vehicleTarget, spec.damage); // le véhicule encaisse pour son équipage
+                if (vehicleTarget < 0)
+                    hitWarrior(target, spec.damage); // à pied : il gère lui-même son Bouclier
+                else if (shielded)                   // tir absorbé : ni l'appareil ni l'équipage ne sont touchés
+                    m_bursts.push_back({m.sector, m_vehicles[vehicleTarget].pos, {150, 220, 255}, 0.3f, 0.3f});
                 else
-                    hitWarrior(target, spec.damage);
+                    hitVehicle(vehicleTarget, spec.damage); // le véhicule encaisse pour son équipage
             }
         }
         return;
