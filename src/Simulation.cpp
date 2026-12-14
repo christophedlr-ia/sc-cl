@@ -299,7 +299,8 @@ void Simulation::update(float dt)
         if (m_warriors[i].state == WState::Lyoko)
             updateWarriorLyoko(m_warriors[i], static_cast<int>(i), dt);
     for (auto& m : m_monsters)
-        updateMonster(m, dt);
+        if (m.hp > 0.f) // un monstre détruit ce tour-ci ne doit plus agir
+            updateMonster(m, dt);
 
     std::erase_if(m_monsters, [](const Monster& m) { return m.hp <= 0.f; });
 
@@ -596,10 +597,6 @@ void Simulation::updateScan(float dt)
                                     std::string(territoryName(static_cast<Territory>(m_attack.sector))) +
                                     ", tour n°" + std::to_string(m_attack.tower + 1) + ".");
         }
-        else if (before < end && m_scan.progress >= end)
-        {
-            // Le scan a démarré après ce territoire : il ne l'a pas couvert entièrement.
-        }
     }
     if (m_scan.progress >= 1.f)
     {
@@ -614,6 +611,10 @@ void Simulation::updateScan(float dt)
 void Simulation::launchAttack(int sector)
 {
     Sector& s = *m_sectors[sector];
+    // Nettoyage des restes de l'attaque précédente (sinon le retrait différé
+    // effacerait aussi les défenseurs de la nouvelle vague).
+    m_retreatTimer = -1.f;
+    m_monsters.clear();
     m_attack = {};
     m_attack.active = true;
     m_attack.sector = sector;

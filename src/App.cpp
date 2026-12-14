@@ -115,10 +115,19 @@ void disc(sf::RenderTarget& t, sf::Vector2f c, float r, sf::Color col)
 }
 } // namespace
 
-App::App(const Options& opt) : m_opt(opt), m_sim(opt.seeded ? opt.seed : std::random_device{}())
+namespace
 {
-    if (opt.seeded)
-        util::seed(opt.seed);
+// Initialise le RNG global AVANT la construction de la simulation (qui le consomme déjà).
+std::uint32_t seedRng(const Options& opt)
+{
+    const std::uint32_t seed = opt.seeded ? opt.seed : std::random_device{}();
+    util::seed(seed);
+    return seed;
+}
+} // namespace
+
+App::App(const Options& opt) : m_opt(opt), m_sim(seedRng(opt))
+{
 
     const auto regular = findFont(false);
     const auto bold = findFont(true);
