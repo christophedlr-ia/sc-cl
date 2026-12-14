@@ -47,6 +47,10 @@ const Table& aelita()
         {VoiceEvent::Falling, {"Je tombe !", "Jérémie, je tombe !"}},
         {VoiceEvent::AbilityBlocked, {"Je ne peux pas déployer mes ailes à bord."}},
         {VoiceEvent::TakeControls, {"Je prends les commandes. Je vais essayer.", "Bon... c'est moi qui pilote."}},
+        {VoiceEvent::SpotGathering, {"Jérémie, les monstres se regroupent par ici. Ça sent le coup monté.", "Ils se rassemblent... je n'aime pas ça."}},
+        {VoiceEvent::SpotAmbush, {"Il y a des monstres immobiles le long du passage. On dirait qu'ils nous attendent.", "Attention, je crois qu'ils nous guettent."}},
+        {VoiceEvent::SpotEncircle, {"Ils arrivent de tous les côtés !", "Jérémie, ils essaient de m'encercler !"}},
+        {VoiceEvent::SpotChange, {"Les monstres ne se comportent plus pareil, Jérémie.", "Tiens... ils ont changé de tactique."}},
     };
     return t;
 }
@@ -89,6 +93,10 @@ const Table& ulrich()
         {VoiceEvent::Falling, {"Je tombe !"}},
         {VoiceEvent::AbilityBlocked, {"Le Supersprint, à moto ? Ça ne sert à rien."}},
         {VoiceEvent::TakeControls, {"Je prends le volant."}},
+        {VoiceEvent::SpotGathering, {"Ils se regroupent. Ils préparent quelque chose.", "Regarde-moi ce rassemblement..."}},
+        {VoiceEvent::SpotAmbush, {"Des monstres planqués près du chemin. Classique.", "Ça sent l'embuscade, Jérémie."}},
+        {VoiceEvent::SpotEncircle, {"Ils veulent m'encercler. Qu'ils essaient.", "Ils sont partout autour de moi !"}},
+        {VoiceEvent::SpotChange, {"Ils ont changé de méthode.", "Quelque chose a changé dans leur façon de bouger."}},
     };
     return t;
 }
@@ -131,6 +139,10 @@ const Table& yumi()
         {VoiceEvent::Falling, {"Je tombe !"}},
         {VoiceEvent::AbilityBlocked, {"Je ne peux pas me concentrer en pilotant."}},
         {VoiceEvent::TakeControls, {"Je prends les commandes."}},
+        {VoiceEvent::SpotGathering, {"Les monstres se rassemblent, Jérémie. Méfiance.", "Ils se regroupent là-bas."}},
+        {VoiceEvent::SpotAmbush, {"Ils attendent, cachés. C'est un piège.", "Des monstres en embuscade devant nous."}},
+        {VoiceEvent::SpotEncircle, {"On est en train de se faire encercler !", "Ils se referment autour de moi."}},
+        {VoiceEvent::SpotChange, {"Ils ont modifié leur manœuvre.", "XANA a changé ses plans, on dirait."}},
     };
     return t;
 }
@@ -173,6 +185,10 @@ const Table& odd()
         {VoiceEvent::Falling, {"Aaaaah ! Les chats retombent toujours sur leurs pattes, hein ?", "Je toooombe !"}},
         {VoiceEvent::AbilityBlocked, {"Je peux pas faire ça en surfant, je suis doué mais pas à ce point."}},
         {VoiceEvent::TakeControls, {"C'est moi le pilote ! Tout le monde s'accroche."}},
+        {VoiceEvent::SpotGathering, {"Réunion de famille chez les monstres. On n'est pas invités, j'espère ?", "Ils se rassemblent, c'est louche."}},
+        {VoiceEvent::SpotAmbush, {"Des monstres qui ne bougent pas ? Ils jouent à cache-cache avec nous.", "Je parie qu'ils nous tendent un piège."}},
+        {VoiceEvent::SpotEncircle, {"Euh... ils sont devant, derrière, à gauche, à droite...", "Encerclé ! Super..."}},
+        {VoiceEvent::SpotChange, {"Ils ont changé de stratégie, ces bestioles.", "Bizarre, ils ne font plus pareil."}},
     };
     return t;
 }
