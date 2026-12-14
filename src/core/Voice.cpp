@@ -34,6 +34,19 @@ const Table& aelita()
         {VoiceEvent::TowerEntered, {"Je suis dans la tour.", "J'entre dans la tour."}},
         {VoiceEvent::WrongTower, {"Cette tour n'est pas activée, Jérémie."}},
         {VoiceEvent::Virtualized, {"Bien arrivée.", "Je suis sur Lyoko."}},
+        {VoiceEvent::VehicleReady, {"Merci, Jérémie !", "Le {cible} est là, parfait."}},
+        {VoiceEvent::VehicleBoard, {"Je monte !", "C'est bon, je suis à bord.", "Je m'accroche."}},
+        {VoiceEvent::VehicleLeave, {"Je descends ici.", "Merci pour la balade."}},
+        {VoiceEvent::VehicleUnreachable, {"Je ne peux pas l'atteindre d'ici.", "Il est trop loin, ou trop haut pour moi."}},
+        {VoiceEvent::VehicleFull, {"Il n'y a plus de place pour moi."}},
+        {VoiceEvent::NoGround, {"Descendre ici ? Il n'y a que la mer numérique en dessous !"}},
+        {VoiceEvent::NotPilot, {"Je ne suis que passagère, demande au pilote.", "Ce n'est pas moi qui conduis !"}},
+        {VoiceEvent::AskVehicle, {"La tour est loin... quelqu'un pourrait m'emmener ?", "Jérémie, un véhicule nous ferait gagner du temps."}},
+        {VoiceEvent::VehicleDamaged, {"Le {cible} ne va pas tenir longtemps !"}},
+        {VoiceEvent::VehicleDestroyed, {"Le véhicule a lâché !", "Oh non, on n'a plus de véhicule !"}},
+        {VoiceEvent::Falling, {"Je tombe !", "Jérémie, je tombe !"}},
+        {VoiceEvent::AbilityBlocked, {"Je ne peux pas déployer mes ailes à bord."}},
+        {VoiceEvent::TakeControls, {"Je prends les commandes. Je vais essayer.", "Bon... c'est moi qui pilote."}},
     };
     return t;
 }
@@ -63,6 +76,19 @@ const Table& ulrich()
         {VoiceEvent::Kill, {"Au suivant.", "Trop facile.", "Un de moins."}},
         {VoiceEvent::TargetGone, {"Il a disparu.", "Plus de cible."}},
         {VoiceEvent::Virtualized, {"Prêt.", "C'est parti."}},
+        {VoiceEvent::VehicleReady, {"Enfin ! Je l'attendais, celle-là.", "Mon {cible}. Là, on va pouvoir rigoler."}},
+        {VoiceEvent::VehicleBoard, {"En selle.", "C'est parti.", "Je monte."}},
+        {VoiceEvent::VehicleLeave, {"Je continue à pied.", "Pied à terre."}},
+        {VoiceEvent::VehicleUnreachable, {"Je ne peux pas l'atteindre d'ici, Jérémie.", "Il est hors de portée."}},
+        {VoiceEvent::VehicleFull, {"C'est complet là-dessus."}},
+        {VoiceEvent::NoGround, {"Descendre là ? Y a que du vide, Jérémie."}},
+        {VoiceEvent::NotPilot, {"Je ne suis pas aux commandes, là."}},
+        {VoiceEvent::AskVehicle, {"C'est loin. Tu me virtualises l'Overbike ?", "Jérémie, l'Overbike, ce serait pas du luxe."}},
+        {VoiceEvent::VehicleDamaged, {"Le {cible} en prend plein la carrosserie, Jérémie !", "Mon {cible} ne tiendra plus longtemps !"}},
+        {VoiceEvent::VehicleDestroyed, {"Ils m'ont eu le {cible} !", "Plus de véhicule. Bon, à pied alors."}},
+        {VoiceEvent::Falling, {"Je tombe !"}},
+        {VoiceEvent::AbilityBlocked, {"Le Supersprint, à moto ? Ça ne sert à rien."}},
+        {VoiceEvent::TakeControls, {"Je prends le volant."}},
     };
     return t;
 }
@@ -92,6 +118,19 @@ const Table& yumi()
         {VoiceEvent::Kill, {"Un de moins.", "Bien visé."}},
         {VoiceEvent::TargetGone, {"Il n'est plus là."}},
         {VoiceEvent::Virtualized, {"Je suis là.", "Prête."}},
+        {VoiceEvent::VehicleReady, {"L'{cible} est prêt. Merci, Jérémie.", "Parfait, je décolle quand tu veux."}},
+        {VoiceEvent::VehicleBoard, {"Je monte à bord.", "C'est bon, je suis à bord.", "On décolle."}},
+        {VoiceEvent::VehicleLeave, {"Je descends.", "Je continue à pied."}},
+        {VoiceEvent::VehicleUnreachable, {"Je ne peux pas l'atteindre d'ici.", "Il est trop loin, Jérémie."}},
+        {VoiceEvent::VehicleFull, {"Il n'y a plus de place, Jérémie."}},
+        {VoiceEvent::NoGround, {"Pas question de sauter ici, il n'y a rien en dessous."}},
+        {VoiceEvent::NotPilot, {"Je ne pilote pas, là."}},
+        {VoiceEvent::AskVehicle, {"Jérémie, l'Overwing nous ferait gagner du temps.", "C'est loin à pied. Tu peux m'envoyer l'Overwing ?"}},
+        {VoiceEvent::VehicleDamaged, {"L'{cible} est très abîmé, Jérémie !", "Encore un tir et l'{cible} lâche !"}},
+        {VoiceEvent::VehicleDestroyed, {"L'{cible} est détruit !", "On a perdu l'{cible} !"}},
+        {VoiceEvent::Falling, {"Je tombe !"}},
+        {VoiceEvent::AbilityBlocked, {"Je ne peux pas me concentrer en pilotant."}},
+        {VoiceEvent::TakeControls, {"Je prends les commandes."}},
     };
     return t;
 }
@@ -121,6 +160,19 @@ const Table& odd()
         {VoiceEvent::Kill, {"Et un de moins ! Qui c'est le meilleur ?", "Boum ! En plein dans le mille.", "Trop fort. Je sais."}},
         {VoiceEvent::TargetGone, {"Il s'est enfui. Normal, il a vu qui j'étais."}},
         {VoiceEvent::Virtualized, {"Le beau gosse est arrivé.", "Me voilà ! Vous pouvez applaudir."}},
+        {VoiceEvent::VehicleReady, {"Mon {cible} ! Tu m'as manqué, mon pote.", "Livraison express ! Merci Einstein.", "Le roi de la glisse est de retour."}},
+        {VoiceEvent::VehicleBoard, {"Accrochez vos ceintures. Ah non, y en a pas.", "Je monte. Prochain arrêt : la victoire !", "En voiture ! Enfin, en planche."}},
+        {VoiceEvent::VehicleLeave, {"Terminus, tout le monde descend.", "Je pose le pied. Pas mal, le parking."}},
+        {VoiceEvent::VehicleUnreachable, {"Tu veux que je l'attrape au lasso ? Il est trop loin !", "Il est où, là ? Je ne peux pas l'atteindre."}},
+        {VoiceEvent::VehicleFull, {"C'est complet ! Même pour un chat."}},
+        {VoiceEvent::NoGround, {"Sauter là ? Je sais pas nager dans la mer numérique, moi !", "Non merci, j'ai déjà fait le plein de vide aujourd'hui."}},
+        {VoiceEvent::NotPilot, {"Je suis juste passager, moi. Je profite de la vue."}},
+        {VoiceEvent::AskVehicle, {"C'est loin ! On pourrait pas avoir l'Overboard ? Mes pattes fatiguent.", "Einstein, un petit Overboard pour le chat ?"}},
+        {VoiceEvent::VehicleDamaged, {"L'{cible} fait un bruit bizarre... c'est normal ?", "Jérémie, mon {cible} a besoin d'un garagiste !"}},
+        {VoiceEvent::VehicleDestroyed, {"Mon {cible} ! Il était même pas assuré !", "Adieu, planche chérie..."}},
+        {VoiceEvent::Falling, {"Aaaaah ! Les chats retombent toujours sur leurs pattes, hein ?", "Je toooombe !"}},
+        {VoiceEvent::AbilityBlocked, {"Je peux pas faire ça en surfant, je suis doué mais pas à ce point."}},
+        {VoiceEvent::TakeControls, {"C'est moi le pilote ! Tout le monde s'accroche."}},
     };
     return t;
 }

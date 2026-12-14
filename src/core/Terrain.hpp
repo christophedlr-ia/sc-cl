@@ -53,6 +53,10 @@ public:
     static constexpr float MaxDrop = 4.f;
     // Hauteur libre nécessaire au-dessus d'une plateforme pour s'y tenir debout.
     static constexpr float Clearance = 2.f;
+    // Vol : marge minimale sous la coque au-dessus de la plus haute tranche d'une colonne.
+    static constexpr float FlightGap = 1.f;
+    // Niveau des maillons d'un itinéraire aérien (NavNode::level) : « en vol, hors du sol ».
+    static constexpr int FlightLevel = -1;
 
     Terrain() = default;
     Terrain(int w, int h);
@@ -83,10 +87,21 @@ public:
     int levelNear(Vec2i c, float z) const;
     // Niveau le plus haut de la colonne (-1 si aucun) : ce que voit une vue de dessus.
     int topLevel(Vec2i c) const { return levels(c) - 1; }
+    // Plus haut niveau dont le sol est sous l'altitude `z` (là où l'on atterrit en tombant) ; -1 si aucun.
+    int levelBelow(Vec2i c, float z) const;
     // Altitude du sol sous un point, sur le niveau le plus proche de `z` ; nullopt au-dessus du vide.
     std::optional<float> groundBelow(Vec2f p, float z) const;
     // Altitude de référence pour survoler un point : sol le plus haut, ou la mer numérique.
     float overflightBase(Vec2f p) const;
+    // Sommet de la plus haute tranche de la colonne (plateforme ou obstacle), ou la mer numérique.
+    float columnTop(Vec2i c) const;
+
+    // --- Vol ---
+    // Un appareil plafonnant à `ceiling` peut-il survoler la colonne (marge FlightGap comprise) ?
+    bool flyable(Vec2i c, float ceiling) const;
+    // Itinéraire aérien A* (8 voisins, sans couper les coins) au-dessus des colonnes survolables ;
+    // les colonnes trop hautes (obstacles, pics) sont contournées. Vide si impossible ou from == to.
+    std::vector<Vec2i> flightPath(Vec2i from, Vec2i to, float ceiling) const;
 
     // --- Navigation ---
     // Peut-on passer du nœud `a` au nœud voisin `b` (8-voisinage, sans couper les coins) ?

@@ -98,6 +98,14 @@ int Terrain::levelNear(Vec2i c, float z) const
     return best;
 }
 
+int Terrain::levelBelow(Vec2i c, float z) const
+{
+    for (int l = levels(c) - 1; l >= 0; --l)
+        if (m_nodes[m_firstNode[index(c)] + l].top <= z + 1e-3f)
+            return l;
+    return -1;
+}
+
 std::optional<float> Terrain::groundBelow(Vec2f p, float z) const
 {
     const Vec2i c = util::cellOf(p);
@@ -109,12 +117,72 @@ std::optional<float> Terrain::groundBelow(Vec2f p, float z) const
 
 float Terrain::overflightBase(Vec2f p) const
 {
-    const Vec2i c = util::cellOf(p);
+    return columnTop(util::cellOf(p));
+}
+
+float Terrain::columnTop(Vec2i c) const
+{
     float base = SeaLevel;
     if (inside(c))
         for (const Span& s : column(c))
             base = std::max(base, s.top);
     return base;
+}
+
+bool Terrain::flyable(Vec2i c, float ceiling) const
+{
+    return inside(c) && columnTop(c) + FlightGap <= ceiling;
+}
+
+std::vector<Vec2i> Terrain::flightPath(Vec2i from, Vec2i to, float ceiling) const
+{
+    if (!flyable(from, ceiling) || !flyable(to, ceiling) || from == to)
+        return {};
+    const int n = m_w * m_h;
+    std::vector<float> g(n, 1e9f);
+    std::vector<int> parent(n, -1);
+    using Item = std::pair<float, int>;
+    std::priority_queue<Item, std::vector<Item>, std::greater<>> open;
+    const int start = index(from), goal = index(to);
+    auto h = [&](int i) { return util::dist(Vec2f{float(i % m_w), float(i / m_w)}, Vec2f{float(to.x), float(to.y)}); };
+    g[start] = 0.f;
+    open.push({h(start), start});
+    while (!open.empty())
+    {
+        const auto [f, i] = open.top();
+        open.pop();
+        if (i == goal)
+            break;
+        if (f - h(i) > g[i] + 1e-3f)
+            continue;
+        const int x = i % m_w, y = i / m_w;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+            {
+                if (!dx && !dy)
+                    continue;
+                const Vec2i c{x + dx, y + dy};
+                if (!flyable(c, ceiling))
+                    continue;
+                if (dx && dy && (!flyable({x + dx, y}, ceiling) || !flyable({x, y + dy}, ceiling)))
+                    continue;
+                const int j = index(c);
+                const float cost = g[i] + ((dx && dy) ? std::numbers::sqrt2_v<float> : 1.f);
+                if (cost < g[j])
+                {
+                    g[j] = cost;
+                    parent[j] = i;
+                    open.push({cost + h(j), j});
+                }
+            }
+    }
+    if (parent[goal] < 0)
+        return {};
+    std::vector<Vec2i> out;
+    for (int i = goal; i != start; i = parent[i])
+        out.push_back({i % m_w, i / m_w});
+    std::reverse(out.begin(), out.end());
+    return out;
 }
 
 bool Terrain::hasStepTo(NavNode a, Vec2i c) const

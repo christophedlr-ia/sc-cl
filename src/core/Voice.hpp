@@ -41,7 +41,21 @@ enum class VoiceEvent
     TargetGone,
     TowerEntered,
     WrongTower,
-    Virtualized
+    Virtualized,
+    // --- Véhicules ({cible} = nom du véhicule, {nom} = coéquipier concerné) ---
+    VehicleReady,       // son véhicule vient d'être virtualisé à côté de lui
+    VehicleBoard,       // embarque
+    VehicleLeave,       // débarque
+    VehicleUnreachable, // véhicule hors d'atteinte (vide, trop haut, autre territoire...)
+    VehicleFull,        // plus de place à bord
+    NoGround,           // refuse de débarquer au-dessus du vide
+    NotPilot,           // passager à qui l'on demande de piloter
+    AskVehicle,         // demande un véhicule (long trajet...)
+    VehicleDamaged,     // véhicule fortement endommagé
+    VehicleDestroyed,   // véhicule détruit sous lui
+    Falling,            // chute vers la mer numérique
+    AbilityBlocked,     // capacité incompatible avec le véhicule
+    TakeControls        // le passager reprend les commandes
 };
 
 // Renvoie une réplique (vide si le personnage n'a rien à dire pour cet événement).
