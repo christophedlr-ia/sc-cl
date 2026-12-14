@@ -48,6 +48,9 @@ private:
     std::vector<std::string> completionWords() const;
     void printHelp(const std::string& topic);
     void printStatus();
+    void printVehicle(int v);
+    bool executeVehicle(int v, const std::vector<std::string>& args, std::size_t from);
+    int vehicleFor(int warrior) const;
     void select(const std::vector<int>& who, bool additive = false);
     bool isSelected(int w) const;
 
@@ -64,6 +67,10 @@ private:
     void drawWarriors(sf::RenderTarget& t);
     void drawOverlay(sf::RenderTarget& t);
     void drawMonster(sf::RenderTarget& t, const Monster& m, sf::Vector2f p) const;
+    void drawVehicle(sf::RenderTarget& t, const Vehicle& v, sf::Vector2f p) const;
+    void drawVehicleInfo(sf::RenderTarget& t);
+    // Décalage d'affichage d'un Lyokoguerrier à bord (pilote à gauche, passager à droite).
+    sf::Vector2f riderOffset(int warrior) const;
     void drawBar(sf::RenderTarget& t, sf::FloatRect r, float ratio, sf::Color c, int segments = 0) const;
     sf::Text text(const std::string& s, unsigned size, sf::Color c, sf::Vector2f pos, bool bold = false) const;
     // Projection du monde 3D vers l'écran par la caméra de la carte (vue de dessus).
@@ -87,6 +94,7 @@ private:
 
     int m_view = 0;               // territoire affiché
     std::vector<int> m_selection; // Lyokoguerriers sélectionnés
+    int m_vehicleSel = -1;        // véhicule sélectionné (fiche d'état, ordres à son pilote)
     float m_speed = 1.f;
     bool m_paused = false;
     bool m_quit = false;

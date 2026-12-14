@@ -1,12 +1,14 @@
 #pragma once
 
 #include "Sector.hpp"
+#include "Vehicle.hpp"
 #include "Voice.hpp"
 
 #include <array>
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -44,7 +46,8 @@ enum class OrderType
     Attack,  // attaquer un monstre précis
     Escort,  // suivre et protéger un équipier
     Defend,  // tenir une position et la défendre
-    Retreat  // repli vers le point d'arrivée, sans engager
+    Retreat, // repli vers le point d'arrivée, sans engager
+    Board    // rejoindre un véhicule et y embarquer
 };
 const char* orderName(OrderType t);
 
@@ -55,6 +58,7 @@ struct Order
     int tower = -1;     // Tower / Defend (tour)
     int monster = -1;   // Attack : identifiant du monstre
     int ally = -1;      // Escort : index du coéquipier
+    int vehicle = -1;   // Board : index du véhicule (VehicleType)
 };
 
 enum class Ability
@@ -101,6 +105,14 @@ struct Warrior
     float abilityTime = 0.f; // durée restante de l'effet
     float lowLpWarned = 0.f;
 
+    // Véhicule : index du véhicule occupé (-1 à pied) ; la place est l'ordre dans Vehicle::riders.
+    int vehicle = -1;
+    // Chute (véhicule détruit en vol...) : vitesse verticale et altitude de départ.
+    bool falling = false;
+    float fallSpeed = 0.f;
+    float fallFrom = 0.f;
+    float askCd = 0.f; // délai avant de pouvoir redemander un véhicule
+
     // Bulle de dialogue affichée sur la carte.
     std::string bubble;
     float bubbleTime = 0.f;
@@ -144,6 +156,7 @@ struct Monster
     float stun = 0.f;
     float phase = 0.f; // animation
     int target = -1;   // index du Lyokoguerrier visé
+    int targetVehicle = -1; // véhicule visé (piloté par la cible, ou abandonné)
 };
 
 // Position 3D (x, y horizontaux en cases, z = altitude) d'un personnage ou d'un monstre.
@@ -210,6 +223,16 @@ public:
     static constexpr float DangerDuration = 210.f;
     // Hauteur de vol au-dessus du relief survolé (Frelions, Aelita avec ses ailes).
     static constexpr float FlightHeight = 3.f;
+    // Véhicules.
+    static constexpr float VehicleVirtualizationTime = 1.f;
+    static constexpr float BoardRange = 1.5f;     // distance horizontale pour monter à bord
+    static constexpr float BoardReach = 5.f;      // hauteur maximale d'un véhicule pour y sauter depuis le sol
+    static constexpr float DisembarkDrop = 6.f;   // hauteur maximale pour sauter d'un véhicule volant
+    static constexpr float Gravity = 18.f;        // chute (cases/s²)
+    static constexpr float SafeFall = 6.f;        // chute sans dommage
+    static constexpr float FallDamage = 8.f;      // PV perdus par case au-delà de SafeFall
+    static constexpr float VehicleLowHp = 0.35f;  // seuil d'alerte (fraction des PS)
+    static constexpr float LongTrip = 30.f;       // distance à partir de laquelle on réclame un véhicule
 
     explicit Simulation(std::uint32_t worldSeed);
 
@@ -232,6 +255,20 @@ public:
     bool useAbility(int warrior);
     // Monstre le plus proche d'un Lyokoguerrier (id), -1 si aucun sur son territoire.
     int nearestMonster(int warrior) const;
+
+    // --- Véhicules ---
+    // Virtualise un véhicule à côté d'un Lyokoguerrier (son pilote attitré si -1).
+    bool virtualizeVehicle(int vehicle, int nearWarrior = -1);
+    bool devirtualizeVehicle(int vehicle);
+    // Débarque immédiatement (refusé au-dessus du vide sans capacité de vol active).
+    bool disembark(int warrior);
+    // Embarquer : order(w, {OrderType::Board, ..., vehicle}).
+    const std::array<Vehicle, VehicleCount>& vehicles() const { return m_vehicles; }
+    const Vehicle& vehicle(int v) const { return m_vehicles[v]; }
+    int findVehicle(const std::string& key) const;
+    bool isPilot(int warrior) const;
+    // Peut-il combattre maintenant (à pied, ou à une place compatible avec le combat) ?
+    bool canFightNow(const Warrior& w) const;
 
     // --- Accès en lecture ---
     const Sector& sector(int i) const { return *m_sectors[i]; }
@@ -263,6 +300,11 @@ public:
     int debugSpawn(MonsterType type, int sector, Vec2i cell);
     void debugSetNextAttack(float seconds) { m_nextAttack = seconds; }
     void setChatter(bool enabled) { m_chatter = enabled; }
+    // Pose directement un véhicule actif (altitude : sol, ou croisière pour un volant si alt < 0).
+    void debugPlaceVehicle(int vehicle, int sector, Vec2i cell, float alt = -1.f);
+    void debugHitVehicle(int vehicle, float dmg) { hitVehicle(vehicle, dmg); }
+    // Embarque sans déplacement ni contrôle de distance (mise en scène des tests).
+    void debugBoard(int warrior, int vehicle) { board(warrior, vehicle); }
 
 private:
     void log(LogKind k, const std::string& s) const
@@ -302,12 +344,31 @@ private:
     Monster* monsterById(int id);
     float speedOf(const Warrior& w) const;
 
+    // Véhicules (SimulationVehicles.cpp).
+    void updateVehicle(int v, float dt);
+    void driveVehicle(int v, Vec2i target, float dt);
+    void flyAlong(Vehicle& v, Vec2i target, float speed, float dt);
+    float cruiseAltitude(const Vehicle& v, Vec2i c) const;
+    void syncRiders(int v);
+    void board(int warrior, int v);
+    void releaseSeat(int warrior);
+    void dropRider(int warrior, int v, bool controlled);
+    void hitVehicle(int v, float dmg);
+    void destroyVehicle(int v);
+    void resetVehicles();
+    void updateFall(int warrior, float dt);
+    std::optional<NavNode> boardingNode(int warrior, int v) const;
+    void updateBoarding(int warrior, float dt);
+    void vehicleInitiative(int warrior);
+    void askVehicle(int warrior, float tripLength);
+
     Rng m_rng;
     Logger m_log;
     Speaker m_speak;
     std::array<std::unique_ptr<Sector>, TerritoryCount> m_sectors;
     std::vector<Warrior> m_warriors;
     std::vector<Monster> m_monsters;
+    std::array<Vehicle, VehicleCount> m_vehicles;
     std::vector<Beam> m_beams;
     std::vector<Burst> m_bursts;
     std::array<int, 3> m_scanners{-1, -1, -1};

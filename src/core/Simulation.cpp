@@ -53,6 +53,7 @@ const char* orderName(OrderType t)
         case OrderType::Escort: return "Escorte";
         case OrderType::Defend: return "Défense";
         case OrderType::Retreat: return "Repli";
+        case OrderType::Board: return "Embarquement";
     }
     return "?";
 }
@@ -110,6 +111,8 @@ Simulation::Simulation(std::uint32_t worldSeed) : m_rng(worldSeed)
     add(Hero::Yumi, "Yumi", "yumi", {235, 90, 110}, 20.f, 6.f, 1.1f, 4.2f, Ability::Telekinesie, 16.f, 0.5f);
     add(Hero::Odd, "Odd", "odd", {190, 130, 255}, 10.f, 8.f, 0.5f, 4.6f, Ability::Bouclier, 16.f, 5.f);
 
+    for (int v = 0; v < VehicleCount; ++v)
+        m_vehicles[v].type = static_cast<VehicleType>(v);
     m_nextAttack = m_rng.uniform(25.f, 40.f);
 }
 
@@ -240,8 +243,29 @@ OrderResult Simulation::order(int index, const Order& o)
         log(LogKind::Warn, "Aelita est en train de saisir le code, impossible de l'interrompre.");
         return OrderResult::Refused;
     }
+    if (w.falling)
+    {
+        log(LogKind::Warn, w.name + " est en pleine chute !");
+        return OrderResult::Refused;
+    }
+    // Un passager ne pilote pas : seuls « auto » et « attaque » (tir depuis sa place) ont un sens.
+    if (w.vehicle >= 0 && !isPilot(index) && o.type != OrderType::Auto && o.type != OrderType::Attack)
+    {
+        say(index, VoiceEvent::NotPilot, true);
+        return OrderResult::Refused;
+    }
 
     const Sector& s = *m_sectors[w.sector];
+    // Pilote d'un véhicule volant : il peut viser une case au-dessus du vide.
+    const Vehicle* flyer = w.vehicle >= 0 && m_vehicles[w.vehicle].spec().flying ? &m_vehicles[w.vehicle] : nullptr;
+    auto reachableCell = [&](Vec2i c)
+    {
+        if (flyer)
+            return s.terrain().flyable(c, flyer->spec().maxAltitude) &&
+                   (c == util::cellOf(w.pos) ||
+                    !s.terrain().flightPath(util::cellOf(w.pos), c, flyer->spec().maxAltitude).empty());
+        return s.walkable(c);
+    };
     Order next = o;
     Vec2f dest = w.pos;
     VoiceEvent ack = VoiceEvent::AckAuto;
@@ -257,7 +281,7 @@ OrderResult Simulation::order(int index, const Order& o)
                                        std::to_string(Sector::H - 1) + ").");
                 return OrderResult::Refused;
             }
-            if (!s.walkable(o.cell))
+            if (!reachableCell(o.cell))
             {
                 say(index, VoiceEvent::Unreachable, true);
                 return OrderResult::Refused;
@@ -334,7 +358,7 @@ OrderResult Simulation::order(int index, const Order& o)
             }
             else if (o.cell.x < 0)
                 next.cell = util::cellOf(w.pos);
-            if (!s.walkable(next.cell))
+            if (!reachableCell(next.cell))
             {
                 say(index, VoiceEvent::Unreachable, true);
                 return OrderResult::Refused;
@@ -346,6 +370,60 @@ OrderResult Simulation::order(int index, const Order& o)
             dest = util::center(s.arrival());
             ack = VoiceEvent::AckRetreat;
             break;
+        case OrderType::Board:
+        {
+            if (o.vehicle < 0 || o.vehicle >= VehicleCount)
+            {
+                log(LogKind::Warn, "Véhicule inconnu.");
+                return OrderResult::Refused;
+            }
+            const Vehicle& v = m_vehicles[o.vehicle];
+            const std::string vname = v.spec().name;
+            if (w.vehicle == o.vehicle)
+            {
+                say(index, VoiceEvent::AlreadyThere, true);
+                return OrderResult::Refused;
+            }
+            if (w.vehicle >= 0)
+            {
+                log(LogKind::Warn, w.name + " est déjà à bord du " + m_vehicles[w.vehicle].spec().name +
+                                       " : faites-le d'abord débarquer.");
+                return OrderResult::Refused;
+            }
+            if (v.state != VehicleState::Actif)
+            {
+                log(LogKind::Warn, vname + (v.present() ? " n'est pas encore prêt." : " n'est pas virtualisé."));
+                return OrderResult::Refused;
+            }
+            if (v.sector != w.sector)
+            {
+                say(index, VoiceEvent::WrongSector, true);
+                return OrderResult::Refused;
+            }
+            if (!v.hasFreeSeat())
+            {
+                say(index, VoiceEvent::VehicleFull, true);
+                return OrderResult::Refused;
+            }
+            const auto node = boardingNode(index, o.vehicle);
+            bool reachable = node.has_value();
+            if (reachable && node->level != Terrain::FlightLevel && node->cell != util::cellOf(w.pos))
+            {
+                const Terrain& t = s.terrain();
+                const Vec2i here = util::cellOf(w.pos);
+                const NavNode from = w.node.cell == here ? w.node : NavNode{here, t.levelNear(here, w.alt)};
+                reachable = !t.path(from, *node).empty();
+            }
+            if (!reachable)
+            {
+                say(index, VoiceEvent::VehicleUnreachable, true, {}, vname);
+                log(LogKind::Warn, w.name + " ne peut pas atteindre le " + vname + ".");
+                return OrderResult::Refused;
+            }
+            dest = v.pos;
+            ack = VoiceEvent::AckMove;
+            break;
+        }
     }
 
     // --- Évaluation du danger de l'ordre ---
@@ -387,6 +465,8 @@ OrderResult Simulation::order(int index, const Order& o)
     w.pathGoal = {-1, -1};
     w.engaged = -1;
     say(index, ack, true, other, target);
+    if (o.type == OrderType::Move || o.type == OrderType::Tower || o.type == OrderType::Retreat)
+        askVehicle(index, util::dist(w.pos, dest));
 
     if (risky || abandon)
     {
@@ -421,6 +501,12 @@ bool Simulation::useAbility(int index)
     if (w.inTower)
     {
         log(LogKind::Warn, "Aelita est dans la tour.");
+        return false;
+    }
+    if (w.vehicle >= 0 && w.ability != Ability::Bouclier)
+    {
+        say(index, VoiceEvent::AbilityBlocked, true);
+        log(LogKind::Warn, std::string(abilityName(w.ability)) + " indisponible à bord d'un véhicule.");
         return false;
     }
     if (w.abilityCd > 0.f)
@@ -559,7 +645,9 @@ void Simulation::devirtualize(const std::vector<int>& list)
 
 void Simulation::materialize(int index, const char* reason)
 {
+    releaseSeat(index); // la place se libère (le passager reprend les commandes)
     Warrior& w = m_warriors[index];
+    w.falling = false;
     if (w.isAelita && m_attack.codeEntering)
     {
         m_attack.codeEntering = false;
@@ -647,6 +735,7 @@ bool Simulation::returnToPast()
     }
     m_queue.clear();
     m_monsters.clear();
+    resetVehicles();
     log(LogKind::Ok, "Retour vers le passé !");
     log(LogKind::Dim, "Le temps est revenu en arrière : seuls les Lyokoguerriers se souviennent.");
     return true;
@@ -664,7 +753,9 @@ void Simulation::forceAttack(int sector)
 
 void Simulation::debugPlace(int index, int sector, Vec2i cell)
 {
+    releaseSeat(index);
     Warrior& w = m_warriors[index];
+    w.falling = false;
     if (w.scanner >= 0)
         m_scanners[w.scanner] = -1;
     w.scanner = -1;
@@ -709,6 +800,7 @@ void Simulation::update(float dt)
     {
         w.bubbleTime = std::max(0.f, w.bubbleTime - dt);
         w.abilityCd = std::max(0.f, w.abilityCd - dt);
+        w.askCd = std::max(0.f, w.askCd - dt);
         updateWarriorPipeline(w, dt);
     }
     for (std::size_t i = 0; i < m_warriors.size(); ++i)
@@ -719,10 +811,13 @@ void Simulation::update(float dt)
             updateMonster(m, dt);
 
     std::erase_if(m_monsters, [](const Monster& m) { return m.hp <= 0.f; });
+    for (int v = 0; v < VehicleCount; ++v)
+        updateVehicle(v, dt);
 
-    // Altitudes : chacun suit le sol du modèle 3D (ou vole au-dessus).
+    // Altitudes : chacun suit le sol du modèle 3D (ou vole au-dessus). Les passagers suivent
+    // leur véhicule, ceux qui tombent sont gérés par updateFall.
     for (auto& w : m_warriors)
-        if (w.state == WState::Lyoko)
+        if (w.state == WState::Lyoko && w.vehicle < 0 && !w.falling)
             settle(w, w.ability == Ability::Ailes && w.abilityTime > 0.f);
     for (auto& m : m_monsters)
         settle(m, monsterSpec(m.type).flying);
@@ -905,6 +1000,13 @@ void Simulation::settle(Body& b, bool flying) const
 
 void Simulation::moveTo(Warrior& w, Vec2i target, float dt)
 {
+    if (w.vehicle >= 0)
+    {
+        // À bord : le pilote conduit le véhicule, les passagers se laissent porter.
+        if (isPilot(static_cast<int>(&w - m_warriors.data())))
+            driveVehicle(w.vehicle, target, dt);
+        return;
+    }
     const Sector& s = *m_sectors[w.sector];
     const bool flying = w.ability == Ability::Ailes && w.abilityTime > 0.f;
     if (!flying && !s.walkable(target))
@@ -916,7 +1018,7 @@ bool Simulation::fireAt(int index, Monster& m)
 {
     Warrior& w = m_warriors[index];
     w.engaged = m.id;
-    if (w.attackTimer > 0.f)
+    if (w.attackTimer > 0.f || !canFightNow(w))
         return false;
     w.attackTimer = w.cooldown;
     const bool melee = w.range < 2.f;
@@ -940,6 +1042,8 @@ void Simulation::tryEnterTower(int index, bool react)
             continue;
         if (m_attack.active && m_attack.sector == w.sector && m_attack.tower == static_cast<int>(t))
         {
+            if (w.vehicle >= 0 && !disembark(index))
+                return; // on n'entre dans une tour qu'à pied
             w.inTower = true;
             w.path.clear();
             w.order = {OrderType::Tower, {-1, -1}, static_cast<int>(t)};
@@ -972,6 +1076,11 @@ void Simulation::updateWarriorLyoko(int index, float dt)
             w.pathGoal = {-1, -1};
         }
     }
+    if (w.falling)
+    {
+        updateFall(index, dt);
+        return;
+    }
     if (w.inTower)
         return;
     if (w.lp <= 30.f && w.lowLpWarned == 0.f)
@@ -988,6 +1097,29 @@ void Simulation::updateWarriorLyoko(int index, float dt)
         if (m && util::dist(m->pos, w.pos) <= w.range)
             fireAt(index, *m);
     };
+
+    if (w.vehicle >= 0)
+    {
+        const Vehicle& v = m_vehicles[w.vehicle];
+        // Aelita descend d'elle-même à l'aplomb de la tour activée.
+        if (w.isAelita && m_attack.active && m_attack.sector == w.sector &&
+            util::dist(util::center(s.towers()[m_attack.tower].cell), w.pos) < 1.5f)
+            tryEnterTower(index, false);
+        if (w.vehicle >= 0 && v.pilot() != index)
+        {
+            // Passager : il tire depuis sa place sur sa cible, ou sur le monstre le plus proche.
+            Monster* m = w.order.type == OrderType::Attack ? monsterById(w.order.monster) : nullptr;
+            if (w.order.type == OrderType::Attack && (!m || m->sector != w.sector))
+                w.order = {};
+            if (m && util::dist(m->pos, w.pos) <= w.range)
+                fireAt(index, *m);
+            else
+                opportunistic();
+            return;
+        }
+        if (w.vehicle < 0)
+            return; // vient de débarquer
+    }
 
     switch (w.order.type)
     {
@@ -1107,7 +1239,9 @@ void Simulation::updateWarriorLyoko(int index, float dt)
             else
                 moveTo(w, s.arrival(), dt);
             break;
+        case OrderType::Board: updateBoarding(index, dt); break;
     }
+    vehicleInitiative(index);
 }
 
 void Simulation::autonomous(int index, float dt)
@@ -1117,8 +1251,21 @@ void Simulation::autonomous(int index, float dt)
     const bool attackHere = m_attack.active && m_attack.located && m_attack.sector == w.sector;
     const Vec2i towerCell = attackHere ? s.towers()[m_attack.tower].cell : Vec2i{-1, -1};
 
-    Monster* target = monsterById(nearestMonster(index));
+    Monster* target = canFightNow(w) ? monsterById(nearestMonster(index)) : nullptr;
     const float best = target ? util::dist(target->pos, w.pos) : 1e9f;
+
+    // Pilote transportant Aelita : cap sur la tour activée.
+    if (w.vehicle >= 0 && !w.isAelita && attackHere)
+    {
+        const auto& riders = m_vehicles[w.vehicle].riders;
+        if (std::find(riders.begin(), riders.end(), 0) != riders.end())
+        {
+            moveTo(w, towerCell, dt);
+            if (target && best <= w.range)
+                fireAt(index, *target);
+            return;
+        }
+    }
 
     if (w.isAelita)
     {
@@ -1171,6 +1318,7 @@ void Simulation::updateMonster(Monster& m, float dt)
     m.hitFlash = std::max(0.f, m.hitFlash - dt * 3.f);
     m.attackTimer = std::max(0.f, m.attackTimer - dt);
     m.target = -1;
+    m.targetVehicle = -1;
     if (m.stun > 0.f)
     {
         m.stun -= dt;
@@ -1183,7 +1331,7 @@ void Simulation::updateMonster(Monster& m, float dt)
     for (std::size_t i = 0; i < m_warriors.size(); ++i)
     {
         const Warrior& w = m_warriors[i];
-        if (w.state != WState::Lyoko || w.sector != m.sector || w.inTower)
+        if (w.state != WState::Lyoko || w.sector != m.sector || w.inTower || w.falling)
             continue;
         const float d = util::dist(w.pos, m.pos);
         const float score = w.isAelita ? d * 0.6f : d;
@@ -1193,23 +1341,48 @@ void Simulation::updateMonster(Monster& m, float dt)
             target = static_cast<int>(i);
         }
     }
+    // Un véhicule abandonné est aussi une cible, mais moins prioritaire qu'un Lyokoguerrier.
+    int vehicleTarget = target >= 0 ? m_warriors[target].vehicle : -1;
+    for (int vi = 0; vi < VehicleCount; ++vi)
+    {
+        const Vehicle& v = m_vehicles[vi];
+        if (v.state != VehicleState::Actif || v.sector != m.sector || !v.riders.empty())
+            continue;
+        const float d = util::dist(v.pos, m.pos);
+        if (d <= MonsterAggro && d * 1.5f < best)
+        {
+            best = d * 1.5f;
+            target = -1;
+            vehicleTarget = vi;
+        }
+    }
 
-    if (target >= 0)
+    if (target >= 0 || vehicleTarget >= 0)
     {
         m.target = target;
-        Warrior& w = m_warriors[target];
-        const float d = util::dist(w.pos, m.pos);
+        m.targetVehicle = vehicleTarget;
+        // Sur un véhicule, la portée se mesure en 3D : un appareil haut perché est plus difficile à toucher.
+        const Vec2f tp = vehicleTarget >= 0 ? m_vehicles[vehicleTarget].pos : m_warriors[target].pos;
+        const float d = vehicleTarget >= 0 ? util::length(worldPos(m_vehicles[vehicleTarget]) - worldPos(m))
+                                           : util::dist(tp, m.pos);
         if (d > spec.range * 0.85f)
         {
-            const Vec2i tc = util::cellOf(w.pos);
+            const Vec2i tc = util::cellOf(tp);
             moveAlong(m, s, spec.flying ? tc : s.nearestWalkable(tc), spec.speed, dt, spec.flying);
         }
         else if (m.attackTimer <= 0.f)
         {
             m.attackTimer = spec.cooldown * m_rng.uniform(0.85f, 1.2f);
-            m_beams.push_back({m.sector, m.pos, w.pos, {255, 60, 60}, 0.3f, 0.3f});
+            m_beams.push_back({m.sector, m.pos, tp, {255, 60, 60}, 0.3f, 0.3f});
             if (m_rng.chance(0.55f))
-                hitWarrior(target, spec.damage);
+            {
+                const bool shielded = target >= 0 && m_warriors[target].ability == Ability::Bouclier &&
+                                      m_warriors[target].abilityTime > 0.f;
+                if (vehicleTarget >= 0 && !shielded)
+                    hitVehicle(vehicleTarget, spec.damage); // le véhicule encaisse pour son équipage
+                else
+                    hitWarrior(target, spec.damage);
+            }
         }
         return;
     }
@@ -1419,8 +1592,13 @@ void Simulation::updateXana(float dt)
             w.abilityTime = 0.f;
         }
         m_queue.clear();
+        resetVehicles();
         endAttack(false);
         ++m_returns;
         m_flashWhite = 1.f;
     }
 }
+
+// Instanciations utilisées par SimulationVehicles.cpp (véhicules : mêmes champs que Warrior/Monster).
+template void Simulation::moveAlong<Vehicle>(Vehicle&, const Sector&, Vec2i, float, float, bool);
+template void Simulation::settle<Vehicle>(Vehicle&, bool) const;

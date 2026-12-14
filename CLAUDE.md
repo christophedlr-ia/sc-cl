@@ -23,6 +23,9 @@ Les visuels restent originaux : Lyokoguerriers = marqueurs/fiches, monstres = gl
     puis élevée en modèle 3D (`terrain()`) ; `walkable()` = projection vue de dessus, en cache.
   - `Terrain` : modèle 3D (colonnes de tranches `Span` : plateformes, obstacles, plusieurs niveaux),
     navigation A* sur `NavNode{cell, level}` (`MaxStep`, `MaxDrop`, `Clearance`, coût horizontal).
+  - `Vehicle` (+ `SimulationVehicles.cpp`) : Overbike / Overboard / Overwing pilotés par des données
+    (`vehicleSpec`), une instance par type, places `riders[0]` = pilote, vol par `Terrain::flightPath`
+    (plafond, `FlightGap`), chutes, destruction, RVLP. Règles : `docs/VEHICULES.md`.
   - `Camera` : projection Plan (carte 2D actuelle) ou perspective (caméra libre / vue subjective).
     Pas de moteur 3D : voir `docs/ARCHITECTURE-3D.md`.
   - `Voice` : répliques ORIGINALES par personnage et événement (`{nom}`, `{cible}` substitués).
@@ -44,6 +47,10 @@ Les visuels restent originaux : Lyokoguerriers = marqueurs/fiches, monstres = gl
 - Toute nouvelle logique de jeu va dans `core` avec un test ; `app` ne fait qu'afficher/traduire les entrées.
 - Repère 3D : x est, y sud, z altitude, 1 unité = 1 case. Les entités ont `pos` (2D) + `alt` + `facing` ;
   `Simulation::settle` recale l'altitude à chaque pas. Les chemins sont des `std::vector<NavNode>`.
+- Véhicules : mêmes noms de champs de déplacement que Warrior/Monster (réutilisation de `moveAlong`/`settle`,
+  instanciés explicitement en fin de `Simulation.cpp`). Un occupant n'est pas recalé par `settle` : `syncRiders`.
+  Les visuels des véhicules restent des glyphes géométriques originaux ; les répliques sont originales.
+- Hooks de test véhicules : `debugPlaceVehicle`, `debugBoard`, `debugHitVehicle`, `Sector::debugSetTerrain`.
 - Non-régression visuelle : comparer avec `cmp` les captures (`--screenshot`) avant/après une modification
   de structure ; elles sont déterministes à graine et script identiques.
 

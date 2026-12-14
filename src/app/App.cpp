@@ -392,7 +392,10 @@ void App::handleEvent(const sf::Event& e, sf::RenderWindow& window)
             case K::PageUp: m_console.scroll(5); break;
             case K::PageDown: m_console.scroll(-5); break;
             case K::Tab: m_console.complete(completionWords()); break;
-            case K::Escape: m_selection.clear(); break;
+            case K::Escape:
+                m_selection.clear();
+                m_vehicleSel = -1;
+                break;
             case K::F1: m_view = 0; break;
             case K::F2: m_view = 1; break;
             case K::F3: m_view = 2; break;
@@ -428,17 +431,37 @@ void App::leftClick(sf::Vector2f p, bool additive)
             select({i}, additive);
     if (const auto cell = mapCell(p))
     {
-        for (std::size_t i = 0; i < m_sim.warriors().size(); ++i)
+        // Priorité : guerriers à pied, puis véhicules, puis guerriers à bord.
+        for (int pass = 0; pass < 2; ++pass)
         {
-            const Warrior& w = m_sim.warriors()[i];
-            if (w.state == WState::Lyoko && w.sector == m_view && util::dist(w.pos, *cell) < 1.6f)
+            for (std::size_t i = 0; i < m_sim.warriors().size(); ++i)
             {
-                select({static_cast<int>(i)}, additive);
-                return;
+                const Warrior& w = m_sim.warriors()[i];
+                if (w.state == WState::Lyoko && w.sector == m_view && (w.vehicle >= 0) == (pass == 1) &&
+                    util::dist(w.pos, *cell) < 1.6f)
+                {
+                    select({static_cast<int>(i)}, additive);
+                    return;
+                }
             }
+            if (pass == 0)
+                for (int v = 0; v < VehicleCount; ++v)
+                {
+                    const Vehicle& veh = m_sim.vehicle(v);
+                    if (veh.present() && veh.sector == m_view && util::dist(veh.pos, *cell) < 1.8f)
+                    {
+                        m_selection.clear();
+                        m_vehicleSel = v;
+                        printVehicle(v);
+                        return;
+                    }
+                }
         }
         if (!additive)
+        {
             m_selection.clear(); // clic dans le vide : désélection
+            m_vehicleSel = -1;
+        }
     }
 }
 
@@ -447,14 +470,26 @@ void App::rightClick(sf::Vector2f p, bool defend)
     const auto cell = mapCell(p);
     if (!cell)
         return;
-    if (m_selection.empty())
+    std::vector<int> selection = m_selection;
+    if (selection.empty() && m_vehicleSel >= 0)
+    {
+        // Véhicule sélectionné : l'ordre va à son pilote.
+        const int pilot = m_sim.vehicle(m_vehicleSel).pilot();
+        if (pilot < 0)
+        {
+            print(LogKind::Warn, std::string(m_sim.vehicle(m_vehicleSel).spec().name) + " n'a pas de pilote.");
+            return;
+        }
+        selection = {pilot};
+    }
+    if (selection.empty())
     {
         print(LogKind::Warn, "Aucun Lyokoguerrier sélectionné (clic gauche sur un marqueur ou une fiche).");
         return;
     }
     // Ordres donnés uniquement aux membres de la sélection présents sur ce territoire.
     std::vector<int> who;
-    for (int w : m_selection)
+    for (int w : selection)
     {
         const Warrior& war = m_sim.warriors()[w];
         if (war.state == WState::Lyoko && war.sector == m_view)
@@ -476,7 +511,20 @@ void App::rightClick(sf::Vector2f p, bool defend)
                 issue(who, o);
                 return;
             }
-    // 2) une tour → s'y rendre (Maj : la défendre)
+    // 2) un véhicule → y embarquer (sauf s'il s'agit du véhicule de l'unique sélectionné)
+    for (int v = 0; v < VehicleCount; ++v)
+    {
+        const Vehicle& veh = m_sim.vehicle(v);
+        if (veh.present() && veh.sector == m_view && util::dist(veh.pos, *cell) < 1.5f &&
+            !(who.size() == 1 && m_sim.warriors()[who[0]].vehicle == v))
+        {
+            o.type = OrderType::Board;
+            o.vehicle = v;
+            issue(who, o);
+            return;
+        }
+    }
+    // 3) une tour → s'y rendre (Maj : la défendre)
     const auto& towers = m_sim.sector(m_view).towers();
     for (std::size_t t = 0; t < towers.size(); ++t)
         if (util::dist(util::center(towers[t].cell), *cell) < 1.5f)
@@ -486,7 +534,7 @@ void App::rightClick(sf::Vector2f p, bool defend)
             issue(who, o);
             return;
         }
-    // 3) un coéquipier → l'escorter
+    // 4) un coéquipier → l'escorter
     for (std::size_t i = 0; i < m_sim.warriors().size(); ++i)
     {
         const Warrior& w = m_sim.warriors()[i];
@@ -498,7 +546,7 @@ void App::rightClick(sf::Vector2f p, bool defend)
             return;
         }
     }
-    // 4) sinon, une case → s'y rendre (Maj : défendre la position)
+    // 5) sinon, une case → s'y rendre (Maj : défendre la position)
     o.type = defend ? OrderType::Defend : OrderType::Move;
     o.cell = util::cellOf(*cell);
     issue(who, o);
@@ -506,6 +554,7 @@ void App::rightClick(sf::Vector2f p, bool defend)
 
 void App::select(const std::vector<int>& who, bool additive)
 {
+    m_vehicleSel = -1;
     if (!additive)
         m_selection.clear();
     for (int w : who)
@@ -541,7 +590,8 @@ std::vector<std::string> App::completionWords() const
             "foret",    "montagne",    "desert",    "banquise",  "aelita",    "ulrich",         "yumi",
             "odd",      "tous",        "effacer",   "pause",     "vitesse",   "xana",           "quitter",
             "va",       "tour",        "attaque",   "escorte",   "defends",   "repli",          "auto",
-            "pouvoir",  "selection",   "ordres",    "arrivee"};
+            "pouvoir",  "selection",   "ordres",    "arrivee",   "vehicule",  "vehicules",      "overbike",
+            "overboard", "overwing",   "embarque",  "debarque",  "etat"};
 }
 
 std::vector<int> App::parseWarriors(const std::vector<std::string>& args, std::size_t from, int* sectorOut)
@@ -705,6 +755,29 @@ bool App::executeOrder(const std::vector<int>& who, const std::vector<std::strin
             m_sim.useAbility(w);
         return true;
     }
+    else if (is(verb, {"embarque", "embarquer", "embarquez", "monte", "monter", "montez"}))
+    {
+        o.type = OrderType::Board;
+        for (int w : who)
+        {
+            Order per = o;
+            per.vehicle = arg(1).empty() ? vehicleFor(w) : m_sim.findVehicle(arg(1));
+            if (per.vehicle < 0)
+            {
+                print(LogKind::Warn, arg(1).empty() ? m_sim.warriors()[w].name + " : aucun véhicule disponible."
+                                                    : "Véhicule inconnu : « " + arg(1) + " » (overbike, overboard, overwing).");
+                continue;
+            }
+            m_sim.order(w, per);
+        }
+        return true;
+    }
+    else if (is(verb, {"debarque", "debarquer", "debarquez", "descends", "descendre", "descendez"}))
+    {
+        for (int w : who)
+            m_sim.disembark(w);
+        return true;
+    }
     else
         return false;
 
@@ -747,6 +820,18 @@ void App::execute(const std::string& line)
         if (executeOrder(named, args, first))
             return;
         print(LogKind::Warn, "Ordre inconnu : « " + args[first] + " ». Tapez « aide ordres ».");
+        return;
+    }
+
+    // --- Véhicule nommé en tête : « overwing », « overwing etat », « overwing va 40 20 »... ---
+    if (const int v = m_sim.findVehicle(args[0]); v >= 0)
+    {
+        m_selection.clear();
+        m_vehicleSel = v;
+        if (args.size() == 1)
+            printVehicle(v);
+        else
+            executeVehicle(v, args, 1);
         return;
     }
 
@@ -818,6 +903,30 @@ void App::execute(const std::string& line)
             m_sim.requestTransfer(list, s, true);
         }
     }
+    else if (cmd == "vehicule" || cmd == "vehicules" || cmd == "vehicle")
+    {
+        if (args.size() == 1)
+        {
+            for (int v = 0; v < VehicleCount; ++v)
+                printVehicle(v);
+            return;
+        }
+        const int v = m_sim.findVehicle(args[1]);
+        if (v < 0)
+        {
+            print(LogKind::Warn, "Usage : vehicule [overbike|overboard|overwing] [<nom> | etat | devirtualiser]");
+            return;
+        }
+        m_selection.clear();
+        m_vehicleSel = v;
+        // « vehicule overwing » ou « vehicule overwing aelita » : virtualisation.
+        if (args.size() == 2 || m_sim.findWarrior(args[2]) >= 0)
+            m_sim.virtualizeVehicle(v, args.size() > 2 ? m_sim.findWarrior(args[2]) : -1);
+        else
+            executeVehicle(v, args, 2);
+    }
+    else if ((cmd == "devirtualiser" || cmd == "devirt") && args.size() > 1 && m_sim.findVehicle(args[1]) >= 0)
+        m_sim.devirtualizeVehicle(m_sim.findVehicle(args[1]));
     else if (cmd == "devirtualiser" || cmd == "devirt" || cmd == "materialiser" || cmd == "materialisation")
     {
         const auto list = parseWarriors(args, 1, nullptr);
@@ -905,12 +1014,111 @@ void App::execute(const std::string& line)
     }
     else if (!m_selection.empty() && executeOrder(m_selection, args, 0))
         return; // verbe d'ordre appliqué à la sélection
+    else if (m_selection.empty() && m_vehicleSel >= 0 && executeVehicle(m_vehicleSel, args, 0))
+        return; // verbe appliqué au véhicule sélectionné
     else
         print(LogKind::Warn, "Commande inconnue : « " + args[0] + " ». Tapez « aide ».");
 }
 
+int App::vehicleFor(int warrior) const
+{
+    // Son propre véhicule s'il est présent, sinon le plus proche avec une place libre.
+    const Warrior& w = m_sim.warriors()[warrior];
+    int best = -1;
+    float bestD = 1e9f;
+    for (int v = 0; v < VehicleCount; ++v)
+    {
+        const Vehicle& veh = m_sim.vehicle(v);
+        if (!veh.present() || veh.sector != w.sector || !veh.hasFreeSeat())
+            continue;
+        const float d = veh.spec().owner == warrior ? -1.f : util::dist(veh.pos, w.pos);
+        if (d < bestD)
+        {
+            bestD = d;
+            best = v;
+        }
+    }
+    return best;
+}
+
+bool App::executeVehicle(int v, const std::vector<std::string>& args, std::size_t from)
+{
+    const Vehicle& veh = m_sim.vehicle(v);
+    const std::string& verb = args[from];
+    if (is(verb, {"etat", "statut", "info"}))
+        printVehicle(v);
+    else if (is(verb, {"virtualiser", "virt", "appeler"}))
+        m_sim.virtualizeVehicle(v, args.size() > from + 1 ? m_sim.findWarrior(args[from + 1]) : -1);
+    else if (is(verb, {"devirtualiser", "devirt", "off", "retirer"}))
+        m_sim.devirtualizeVehicle(v);
+    else if (is(verb, {"debarque", "debarquer", "descendez", "videz"}))
+    {
+        // Tout l'équipage descend (passagers d'abord).
+        const std::vector<int> riders(veh.riders.rbegin(), veh.riders.rend());
+        if (riders.empty())
+            print(LogKind::Warn, std::string(veh.spec().name) + " est vide.");
+        for (int r : riders)
+            m_sim.disembark(r);
+    }
+    else
+    {
+        // Autre verbe : un ordre pour le pilote.
+        if (veh.pilot() < 0)
+        {
+            print(LogKind::Warn, std::string(veh.spec().name) + (veh.present() ? " n'a pas de pilote." : " n'est pas virtualisé."));
+            return true;
+        }
+        if (!executeOrder({veh.pilot()}, args, from))
+        {
+            print(LogKind::Warn, "Ordre inconnu pour le " + std::string(veh.spec().name) + " : « " + verb + " ».");
+            return false;
+        }
+    }
+    return true;
+}
+
+void App::printVehicle(int v)
+{
+    const Vehicle& veh = m_sim.vehicle(v);
+    const VehicleSpec& spec = veh.spec();
+    const Warrior& owner = m_sim.warriors()[spec.owner];
+    std::string s = std::string("  ") + spec.name + " (" + owner.name + ") : " + vehicleStateName(veh.state);
+    if (veh.present())
+    {
+        const Vec2i c = util::cellOf(veh.pos);
+        s += std::string(" — ") + territoryName(static_cast<Territory>(veh.sector)) + " " + std::to_string(c.x) + "," +
+             std::to_string(c.y) + " alt. " + std::to_string(static_cast<int>(std::round(veh.alt))) + " — " +
+             std::to_string(static_cast<int>(std::ceil(veh.hp))) + "/" + std::to_string(static_cast<int>(spec.maxHp)) +
+             " PS — ";
+        if (veh.riders.empty())
+            s += "vide";
+        for (std::size_t i = 0; i < veh.riders.size(); ++i)
+            s += (i ? ", " : "") + m_sim.warriors()[veh.riders[i]].name + (i == 0 ? " (pilote)" : " (passager)");
+    }
+    print(veh.present() ? LogKind::Ok : LogKind::Dim, s);
+}
+
 void App::printHelp(const std::string& topic)
 {
+    if (topic == "vehicules" || topic == "vehicule")
+    {
+        const char* lines[] = {
+            "Véhicules — Overbike (Ulrich, terrestre), Overboard (Odd, volant), Overwing (Yumi, volant, 2 places) :",
+            "  vehicule                        état des trois véhicules",
+            "  vehicule <v> [nom]              virtualise <v> à côté de <nom> (par défaut : son pilote)",
+            "  <v> | <v> etat                  sélectionne le véhicule et affiche son état",
+            "  <v> devirtualiser               dévirtualise (refusé si l'équipage tomberait dans le vide)",
+            "  <v> va <x> <y> | <v> tour <n>   ordre au pilote (tous les ordres : « aide ordres »)",
+            "  <v> debarque                    tout l'équipage descend",
+            "  <noms> embarque [<v>]           monte à bord (son véhicule par défaut ; Aelita : passagère)",
+            "  <noms> debarque                 descend (pas au-dessus du vide, sauf avec des ailes actives)",
+            "Souris : clic gauche sur un véhicule = sélection ; clic droit dessus = embarquer la sélection ;",
+            "  véhicule sélectionné + clic droit sur la carte = ordre à son pilote.",
+        };
+        for (const char* l : lines)
+            print(l[0] == ' ' ? LogKind::Info : LogKind::Ok, l);
+        return;
+    }
     if (topic == "ordres" || topic == "ordre" || topic == "jeu")
     {
         const char* lines[] = {
@@ -923,6 +1131,7 @@ void App::printHelp(const std::string& topic)
             "  defends [tour <n> | <x> <y>]    tient et défend une position",
             "  auto                            rend l'initiative (comportement autonome)",
             "  pouvoir                         capacité : Supersprint, Télékinésie, Bouclier, Ailes",
+            "  embarque [<v>] | debarque       monter dans un véhicule / en descendre (« aide vehicules »)",
             "Souris : clic gauche = sélection (Maj : ajout), clic droit = ordre contextuel",
             "  (monstre → attaque, tour → y aller, coéquipier → escorte, sol → déplacement ;",
             "   Maj+clic droit = défendre). Ctrl+1..4 / Ctrl+A : sélection, F5 : capacité, Échap.",
@@ -943,6 +1152,7 @@ void App::printHelp(const std::string& topic)
         "  secteur <territoire>            change le territoire affiché (ou F1-F4, clic)",
         "  tours [territoire] | monstres   état des tours / monstres détectés (avec #id)",
         "  statut                          points de vie, ordres et capacités",
+        "  vehicule [<v> [nom]]            véhicules : état / virtualisation (« aide vehicules »)",
         "  pause | vitesse <1-4> | effacer | quitter | xana [territoire] (test)",
         "Tapez « aide ordres » pour diriger l'équipe sur Lyoko.",
     };
@@ -960,12 +1170,19 @@ void App::printStatus()
             const Vec2i c = util::cellOf(w.pos);
             s += std::string(" (") + territoryName(static_cast<Territory>(w.sector)) + " " + std::to_string(c.x) +
                  "," + std::to_string(c.y) + ") — " + std::to_string(static_cast<int>(w.lp)) + " PV — " + orderLabel(w) +
-                 (w.inTower ? " — dans la tour" : "");
+                 (w.inTower ? " — dans la tour" : "") +
+                 (w.vehicle >= 0 ? std::string(" — ") + (m_sim.isPilot(int(&w - m_sim.warriors().data())) ? "pilote le " : "à bord du ") +
+                                       m_sim.vehicle(w.vehicle).spec().name
+                                 : std::string()) +
+                 (w.falling ? " — EN CHUTE" : "");
             s += std::string(" — ") + abilityName(w.ability) +
                  (w.abilityCd > 0.f ? " " + std::to_string(static_cast<int>(std::ceil(w.abilityCd))) + " s" : " prêt");
         }
         print(w.state == WState::Lyoko ? LogKind::Ok : LogKind::Info, s);
     }
+    for (int v = 0; v < VehicleCount; ++v)
+        if (m_sim.vehicle(v).present())
+            printVehicle(v);
     const Attack& a = m_sim.attack();
     if (!a.active)
         print(LogKind::Ok, "  Aucune activité de XANA en cours.");
@@ -995,6 +1212,7 @@ std::string App::orderLabel(const Warrior& w) const
                 return "Défend la tour n°" + std::to_string(o.tower + 1);
             return "Défend " + std::to_string(o.cell.x) + "," + std::to_string(o.cell.y);
         case OrderType::Retreat: return "Repli";
+        case OrderType::Board: return std::string("Embarque : ") + m_sim.vehicle(o.vehicle).spec().name;
     }
     return "?";
 }
@@ -1124,6 +1342,12 @@ void App::drawHeader(sf::RenderTarget& t)
 
     // Sélection courante.
     float sx = 1060.f;
+    if (m_selection.empty() && m_vehicleSel >= 0)
+    {
+        t.draw(text("SÉL.", 12, theme::Dim, {sx, 13.f}));
+        const VehicleSpec& spec = m_sim.vehicle(m_vehicleSel).spec();
+        t.draw(text(spec.name, 13, gfx::toSf(m_sim.warriors()[spec.owner].color), {sx + 38.f, 12.f}, true));
+    }
     if (!m_selection.empty())
     {
         t.draw(text("SÉL.", 12, theme::Dim, {sx, 13.f}));
@@ -1181,6 +1405,18 @@ void App::drawOverview(sf::RenderTarget& t)
         s.setScale({thumb.x / m_sectorTex[i].getSize().x, thumb.y / m_sectorTex[i].getSize().y});
         t.draw(s);
 
+        for (const auto& v : m_sim.vehicles())
+            if (v.present() && v.sector == i)
+            {
+                sf::RectangleShape mark({5.f, 5.f});
+                mark.setOrigin({2.5f, 2.5f});
+                mark.setRotation(sf::degrees(45.f));
+                mark.setPosition(pos[i] + sf::Vector2f{v.pos.x / Sector::W * thumb.x, v.pos.y / Sector::H * thumb.y});
+                mark.setFillColor(sf::Color::Transparent);
+                mark.setOutlineThickness(1.f);
+                mark.setOutlineColor(gfx::toSf(m_sim.warriors()[v.spec().owner].color));
+                t.draw(mark);
+            }
         for (const auto& w : m_sim.warriors())
             if (w.state == WState::Lyoko && w.sector == i)
                 disc(t, pos[i] + sf::Vector2f{w.pos.x / Sector::W * thumb.x, w.pos.y / Sector::H * thumb.y}, 2.5f,
@@ -1326,6 +1562,139 @@ void App::drawMonster(sf::RenderTarget& t, const Monster& m, sf::Vector2f p) con
         drawBar(t, {{p.x - 10.f, p.y - r - 9.f}, {20.f, 3.f}}, ratio, theme::Red);
 }
 
+sf::Vector2f App::riderOffset(int warrior) const
+{
+    const Warrior& w = m_sim.warriors()[warrior];
+    if (w.vehicle < 0)
+        return {};
+    return m_sim.isPilot(warrior) ? sf::Vector2f{-8.f, -13.f} : sf::Vector2f{9.f, -13.f};
+}
+
+void App::drawVehicle(sf::RenderTarget& t, const Vehicle& v, sf::Vector2f p) const
+{
+    // Symboles géométriques originaux, orientés selon le cap du véhicule.
+    const VehicleSpec& spec = v.spec();
+    const sf::Color col = gfx::toSf(m_sim.warriors()[spec.owner].color);
+    const float heading = std::atan2(v.heading.y, v.heading.x);
+    const bool appearing = v.state == VehicleState::Virtualisation;
+    const float k = appearing ? std::min(1.f, v.timer / Simulation::VehicleVirtualizationTime) : 1.f;
+    const sf::Color body = v.hitFlash > 0.f ? mix({16, 22, 34}, sf::Color::White, v.hitFlash) : sf::Color{16, 22, 34};
+
+    // Altitude : ombre portée au sol, d'autant plus large que le véhicule vole haut.
+    const Terrain& terrain = m_sim.sector(v.sector).terrain();
+    const float height = v.alt - terrain.columnTop(util::cellOf(v.pos));
+    if (spec.flying)
+    {
+        sf::CircleShape shadow(10.f + height * 1.5f);
+        shadow.setOrigin({shadow.getRadius(), shadow.getRadius()});
+        shadow.setScale({1.f, 0.55f});
+        shadow.setPosition(p + sf::Vector2f{3.f, 5.f});
+        shadow.setFillColor({0, 0, 0, static_cast<std::uint8_t>(std::max(25.f, 90.f - height * 6.f))});
+        t.draw(shadow);
+    }
+    if (appearing)
+        for (int i = 0; i < 2; ++i)
+            ring(t, p, 6.f + (1.f - k) * 26.f + i * 6.f, 1.5f, alpha(col, k));
+
+    auto oriented = [&](std::initializer_list<sf::Vector2f> pts)
+    {
+        sf::ConvexShape shape(pts.size());
+        std::size_t i = 0;
+        for (const auto& q : pts)
+            shape.setPoint(i++, q);
+        shape.setRotation(sf::radians(heading));
+        shape.setPosition(p);
+        shape.setScale({k, k});
+        shape.setFillColor(body);
+        shape.setOutlineThickness(2.f);
+        shape.setOutlineColor(col);
+        return shape;
+    };
+    switch (v.type)
+    {
+        case VehicleType::Overbike:
+        {
+            // Roue unique à rayons qui tournent, avec un éperon vers l'avant.
+            const float spin = m_realTime * 8.f;
+            disc(t, p, 10.f * k, body);
+            ring(t, p, 10.f * k, 2.f, col);
+            for (int i = 0; i < 3; ++i)
+            {
+                const float a = spin + i * 2.f * Pi / 3.f;
+                thickLine(t, p, p + sf::Vector2f{std::cos(a), std::sin(a)} * 8.f * k, 1.5f, alpha(col, 0.7f));
+            }
+            t.draw(oriented({{10.f, -4.f}, {17.f, 0.f}, {10.f, 4.f}}));
+            break;
+        }
+        case VehicleType::Overboard:
+            // Planche hexagonale allongée, halo de sustentation dessous.
+            disc(t, p, 11.f, alpha(col, 0.12f + 0.06f * std::sin(m_realTime * 6.f)));
+            t.draw(oriented({{-11.f, -3.f}, {-6.f, -6.f}, {12.f, -4.f}, {15.f, 0.f}, {12.f, 4.f}, {-6.f, 6.f}, {-11.f, 3.f}}));
+            break;
+        case VehicleType::Overwing:
+        {
+            // Aile delta échancrée à deux places.
+            t.draw(oriented({{16.f, 0.f}, {-9.f, -14.f}, {-4.f, 0.f}, {-9.f, 14.f}}));
+            const sf::Vector2f fwd{std::cos(heading), std::sin(heading)};
+            for (int seat = 0; seat < spec.seats; ++seat)
+                disc(t, p + fwd * (5.f - seat * 7.f), 2.2f,
+                     seat < static_cast<int>(v.riders.size()) ? theme::White : alpha(col, 0.5f));
+            break;
+        }
+    }
+    // État : résistance et altitude.
+    const float ratio = v.hp / spec.maxHp;
+    drawBar(t, {{p.x - 12.f, p.y + 15.f}, {24.f, 3.f}}, ratio, mix(theme::Red, theme::Orange, ratio));
+    if (spec.flying)
+        t.draw(text("z" + std::to_string(static_cast<int>(std::round(v.alt))), 9, alpha(col, 0.9f), p + sf::Vector2f{13.f, 4.f}));
+}
+
+void App::drawVehicleInfo(sf::RenderTarget& t)
+{
+    // Fiche contextuelle du véhicule sélectionné, en bas à gauche de la carte.
+    if (m_vehicleSel < 0)
+        return;
+    const Vehicle& v = m_sim.vehicle(m_vehicleSel);
+    const VehicleSpec& spec = v.spec();
+    const sf::Color col = gfx::toSf(m_sim.warriors()[spec.owner].color);
+    const sf::FloatRect box({MapOrigin.x + 6.f, MapOrigin.y + Sector::H * Cell - 96.f}, {300.f, 90.f});
+    sf::RectangleShape bg(box.size);
+    bg.setPosition(box.position);
+    bg.setFillColor({4, 14, 30, 225});
+    bg.setOutlineThickness(1.5f);
+    bg.setOutlineColor(col);
+    t.draw(bg);
+    const float x = box.position.x + 8.f;
+    float y = box.position.y + 5.f;
+    t.draw(text(std::string(spec.name) + (spec.flying ? "  · volant" : "  · terrestre") +
+                    (spec.seats > 1 ? "  · " + std::to_string(spec.seats) + " places" : ""),
+                13, col, {x, y}, true));
+    y += 18.f;
+    std::string st = vehicleStateName(v.state);
+    if (v.present())
+    {
+        const Vec2i c = util::cellOf(v.pos);
+        st += std::string(" · ") + territoryName(static_cast<Territory>(v.sector)) + " " + std::to_string(c.x) + "," +
+              std::to_string(c.y) + " · alt. " + std::to_string(static_cast<int>(std::round(v.alt)));
+    }
+    t.draw(text(st, 11, v.present() ? theme::White : theme::Dim, {x, y}));
+    y += 15.f;
+    std::string crew = "Équipage : ";
+    if (v.riders.empty())
+        crew += "aucun";
+    for (std::size_t i = 0; i < v.riders.size(); ++i)
+        crew += (i ? ", " : "") + m_sim.warriors()[v.riders[i]].name + (i == 0 ? " (pilote)" : " (passager)");
+    t.draw(text(crew, 11, theme::White, {x, y}));
+    y += 15.f;
+    t.draw(text("PS " + std::to_string(static_cast<int>(std::ceil(v.hp))) + "/" + std::to_string(int(spec.maxHp)) +
+                    "   vit. " + std::to_string(int(spec.speed)) +
+                    (spec.flying ? "   plafond " + std::to_string(int(spec.maxAltitude)) : ""),
+                11, theme::Dim, {x, y}));
+    y += 15.f;
+    drawBar(t, {{x, y}, {284.f, 7.f}}, v.present() ? v.hp / spec.maxHp : 0.f,
+            mix(theme::Red, theme::Green, v.hp / spec.maxHp), 10);
+}
+
 void App::drawMap(sf::RenderTarget& t)
 {
     const int si = m_view;
@@ -1444,13 +1813,25 @@ void App::drawMap(sf::RenderTarget& t)
             if (m.sector == si)
                 drawMonster(t, m, toScreen(worldPos(m)));
 
-    // Lyokoguerriers : marqueurs en losange avec initiale.
+    // Véhicules.
+    for (int v = 0; v < VehicleCount; ++v)
+    {
+        const Vehicle& veh = m_sim.vehicle(v);
+        if (!veh.present() || veh.sector != si)
+            continue;
+        const sf::Vector2f p = toScreen(worldPos(veh));
+        if (m_vehicleSel == v)
+            dashedRing(t, p, 21.f, 2.f, theme::White, m_realTime * 1.5f);
+        drawVehicle(t, veh, p);
+    }
+
+    // Lyokoguerriers : marqueurs en losange avec initiale (réduits et décalés à bord d'un véhicule).
     for (std::size_t i = 0; i < m_sim.warriors().size(); ++i)
     {
         const Warrior& w = m_sim.warriors()[i];
         if (w.state != WState::Lyoko || w.sector != si)
             continue;
-        const sf::Vector2f p = toScreen(worldPos(w));
+        const sf::Vector2f p = toScreen(worldPos(w)) + riderOffset(static_cast<int>(i));
         const sf::Color col = gfx::toSf(w.color);
         const bool active = w.abilityTime > 0.f;
 
@@ -1478,8 +1859,10 @@ void App::drawMap(sf::RenderTarget& t)
                 disc(t, p - sf::Vector2f{0.f, 0.f} + sf::Vector2f{std::sin(m_realTime * 20.f + k) * 2.f, 0.f}, 13.f + k * 3.f,
                      alpha(col, 0.08f));
 
-        auto mark = polygon(4, 9.f, -Pi / 2.f);
+        auto mark = polygon(4, w.vehicle >= 0 ? 7.f : 9.f, -Pi / 2.f);
         mark.setPosition(p);
+        if (w.falling)
+            mark.setRotation(sf::radians(m_realTime * 12.f)); // chute : il tourbillonne
         mark.setFillColor(w.hitFlash > 0.f ? mix(col, sf::Color::White, w.hitFlash) : col);
         mark.setOutlineThickness(1.5f);
         mark.setOutlineColor(theme::White);
@@ -1508,6 +1891,7 @@ void App::drawMap(sf::RenderTarget& t)
     }
 
     drawBubbles(t, si);
+    drawVehicleInfo(t);
 
     // Balayage du superscan sur la carte.
     const ScanState& sc = m_sim.scan();
@@ -1536,6 +1920,14 @@ void App::drawMap(sf::RenderTarget& t)
         std::string info = "x " + std::to_string(c.x) + "  y " + std::to_string(c.y);
         if (!sector.walkable(c))
             info += "  (vide)";
+        else
+            info += "  alt. " + std::to_string(static_cast<int>(std::round(sector.altitude(c))));
+        for (int v = 0; v < VehicleCount; ++v)
+        {
+            const Vehicle& veh = m_sim.vehicle(v);
+            if (veh.present() && veh.sector == si && util::dist(veh.pos, *m_hover) < 1.5f)
+                info += std::string("  ") + veh.spec().name + " " + std::to_string(static_cast<int>(std::ceil(veh.hp))) + " PS";
+        }
         if (visible)
             for (const auto& m : m_sim.monsters())
                 if (m.sector == si && util::dist(m.pos, *m_hover) < 1.5f)
@@ -1544,8 +1936,19 @@ void App::drawMap(sf::RenderTarget& t)
         t.draw(text(info, 12, theme::White, {panel.position.x + 420.f, panel.position.y + 7.f}));
     }
 
-    t.draw(text("Clic gauche : sélection   Clic droit : ordre (Maj : défendre)   Ctrl+1-4 : équipier   F5 : capacité",
-                11, theme::Dim, {MapOrigin.x, MapOrigin.y + size.y + 4.f}));
+    // Aide contextuelle selon la sélection.
+    std::string hint = "Clic gauche : sélection   Clic droit : ordre (Maj : défendre)   Ctrl+1-4 : équipier   F5 : capacité";
+    if (m_vehicleSel >= 0 && m_selection.empty())
+        hint = std::string(m_sim.vehicle(m_vehicleSel).spec().name) +
+               " sélectionné : clic droit = ordre au pilote   « debarque » / « devirtualiser »   Échap";
+    else if (!m_selection.empty())
+        for (int w : m_selection)
+            if (m_sim.warriors()[w].vehicle >= 0)
+            {
+                hint = "À bord : clic droit = ordre au pilote   « debarque » pour descendre   F5 : Bouclier seulement";
+                break;
+            }
+    t.draw(text(hint, 11, theme::Dim, {MapOrigin.x, MapOrigin.y + size.y + 4.f}));
 }
 
 void App::drawOrders(sf::RenderTarget& t, int si)
@@ -1556,21 +1959,27 @@ void App::drawOrders(sf::RenderTarget& t, int si)
         const Warrior& w = m_sim.warriors()[i];
         if (w.state != WState::Lyoko || w.sector != si || w.inTower)
             continue;
+        if (w.vehicle >= 0 && !m_sim.isPilot(static_cast<int>(i)))
+            continue; // passager : c'est le pilote qui décide de la route
         const sf::Color col = gfx::toSf(w.color);
-        const bool sel = isSelected(static_cast<int>(i));
+        const bool sel = isSelected(static_cast<int>(i)) || (w.vehicle >= 0 && m_vehicleSel == w.vehicle);
         const float a = sel ? 0.9f : 0.45f;
         const sf::Vector2f p = toScreen(worldPos(w));
 
-        // Itinéraire en pointillés lumineux qui défilent.
-        if (!w.path.empty())
+        // Itinéraire en pointillés lumineux qui défilent (celui du véhicule pour un pilote ;
+        // trait plus épais pour une route aérienne).
+        const auto& route = w.vehicle >= 0 ? m_sim.vehicle(w.vehicle).path : w.path;
+        const bool air = w.vehicle >= 0 && m_sim.vehicle(w.vehicle).spec().flying;
+        if (!route.empty())
         {
             sf::Vector2f prev = p;
             float travelled = 0.f;
-            for (const auto& c : w.path)
+            for (const auto& c : route)
             {
                 const float z = m_sim.sector(w.sector).terrain().surface(c).value_or(Terrain::SeaLevel);
                 const sf::Vector2f q = toScreen(util::lift(util::center(c.cell), z));
-                dashedLine(t, prev, q, sel ? 2.f : 1.5f, alpha(col, a), 5.f, travelled - m_realTime * 20.f);
+                dashedLine(t, prev, q, (sel ? 2.f : 1.5f) + (air ? 1.f : 0.f), alpha(col, a), air ? 8.f : 5.f,
+                           travelled - m_realTime * 20.f);
                 travelled += (q - prev).length();
                 prev = q;
             }
@@ -1612,6 +2021,16 @@ void App::drawOrders(sf::RenderTarget& t, int si)
             case OrderType::Retreat:
                 dashedRing(t, toScreen(util::center(m_sim.sector(si).arrival())), 12.f, 2.f, alpha(col, a), m_realTime * 2.f);
                 break;
+            case OrderType::Board:
+            {
+                const Vehicle& veh = m_sim.vehicle(o.vehicle);
+                if (veh.present() && veh.sector == si)
+                {
+                    dashedLine(t, p, toScreen(worldPos(veh)), 1.5f, alpha(col, a * 0.8f), 3.f, 0.f);
+                    dashedRing(t, toScreen(worldPos(veh)), 24.f, 1.5f, alpha(col, a), -m_realTime, 4);
+                }
+                break;
+            }
             default: break;
         }
 
@@ -1628,12 +2047,20 @@ void App::drawOrders(sf::RenderTarget& t, int si)
     // Visées des monstres (fines lignes rouges).
     if (sectorVisible(si))
         for (const auto& m : m_sim.monsters())
-            if (m.sector == si && m.target >= 0)
+        {
+            if (m.sector == si && m.targetVehicle >= 0)
+            {
+                const Vehicle& v = m_sim.vehicle(m.targetVehicle);
+                if (util::dist(v.pos, m.pos) <= monsterSpec(m.type).range * 1.2f)
+                    dashedLine(t, toScreen(worldPos(m)), toScreen(worldPos(v)), 1.f, {255, 120, 60, 110}, 3.f, 0.f);
+            }
+            else if (m.sector == si && m.target >= 0)
             {
                 const Warrior& w = m_sim.warriors()[m.target];
                 if (util::dist(w.pos, m.pos) <= monsterSpec(m.type).range * 1.2f)
                     dashedLine(t, toScreen(worldPos(m)), toScreen(worldPos(w)), 1.f, {255, 60, 60, 90}, 3.f, 0.f);
             }
+        }
 }
 
 void App::drawBubbles(sf::RenderTarget& t, int si)
@@ -1764,6 +2191,29 @@ void App::drawWarriors(sf::RenderTarget& t)
         else if (w.state == WState::Scanner)
             label = "Scanner " + std::to_string(w.scanner + 1) + " - prêt";
         t.draw(text(label, 12, theme::Dim, {x + 12.f, y + 62.f}));
+        // Véhicule : celui qu'il occupe, sinon le sien s'il est virtualisé.
+        {
+            int vi = w.vehicle;
+            bool aboard = vi >= 0;
+            if (!aboard)
+                for (int v = 0; v < VehicleCount; ++v)
+                    if (m_sim.vehicle(v).spec().owner == static_cast<int>(i) && m_sim.vehicle(v).present())
+                        vi = v;
+            if (vi >= 0 && w.state == WState::Lyoko)
+            {
+                const Vehicle& veh = m_sim.vehicle(vi);
+                const int pct = static_cast<int>(std::ceil(veh.hp / veh.spec().maxHp * 100.f));
+                std::string vs = std::string(veh.spec().name) + " " + std::to_string(pct) + " %";
+                if (aboard)
+                    vs = (m_sim.isPilot(static_cast<int>(i)) ? "► pilote " : "► à bord ") + vs;
+                const sf::Color vc = veh.hp <= veh.spec().maxHp * Simulation::VehicleLowHp ? theme::Orange
+                                     : aboard                                             ? theme::Cyan
+                                                                                          : theme::Dim;
+                t.draw(text(vs, 12, vc, {x + 150.f, y + 62.f}, aboard));
+            }
+            else if (w.falling)
+                t.draw(text("EN CHUTE !", 12, theme::Red, {x + 150.f, y + 62.f}, true));
+        }
         drawBar(t, {{x + 12.f, y + 80.f}, {316.f, 14.f}}, ratio, bc,
                 w.state == WState::Lyoko || w.state == WState::Terre ? 10 : 0);
         y += 112.f;
